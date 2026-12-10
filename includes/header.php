@@ -157,9 +157,6 @@ $activeEntity = getActiveEntity();
                     <?php if (canView('godown_flex')): ?>
                     <li><a href="<?php echo BASE_URL; ?>modules/operations/godown_flex.php" class="<?php echo $activePage == 'godown_flex' ? 'active-sub' : ''; ?>"><i class="fas fa-warehouse"></i> Godown Flex Stock</a></li>
                     <?php endif; ?>
-                    <?php if (canView('fabrication')): ?>
-                    <li><a href="<?php echo BASE_URL; ?>modules/operations/fabrication.php" class="<?php echo $activePage == 'fabrication' ? 'active-sub' : ''; ?>"><i class="fas fa-map-marker-alt"></i> GPS Watermark</a></li>
-                    <?php endif; ?>
                     <?php if (canView('flex_mounting')): ?>
                     <li><a href="<?php echo BASE_URL; ?>modules/operations/flex_mounting.php" class="<?php echo $activePage == 'flex_mounting' ? 'active-sub' : ''; ?>"><i class="fas fa-people-carry"></i> Flex Mounting Register</a></li>
                     <?php endif; ?>
