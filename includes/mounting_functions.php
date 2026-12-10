@@ -584,6 +584,27 @@ function getMountingTrip(PDO $pdo, $tripId) {
 /**
  * Register list with filters: from, to (trip_date), contractor (LIKE), site_id, approval_status, payment_status, entity_id.
  */
+/**
+ * Contractor dues carried into a period: approved entries dated before $from, less the approved payments made
+ * before $from (opening_due, i.e. brought forward on $from), and what of those old entries is still unpaid
+ * today (old_pending). $contractor / $entityId filter like listMountingTrips.
+ */
+function mountingOpeningDue(PDO $pdo, $from, $contractor = '', $entityId = null) {
+    $w = "t.approval_status = 'approved' AND t.trip_date < ?"; $p = [$from];
+    if ($contractor !== '') { $w .= ' AND (t.contractor_name LIKE ? OR t.brand_campaign LIKE ?)'; $p[] = "%$contractor%"; $p[] = "%$contractor%"; }
+    if ($entityId) { $w .= ' AND (t.entity_id = ? OR t.entity_id IS NULL)'; $p[] = intval($entityId); }
+    $st = $pdo->prepare("SELECT COUNT(*) AS entries, COALESCE(SUM(t.total_amount), 0) AS billed,
+            COALESCE(SUM(t.total_amount - t.paid_amount), 0) AS old_pending,
+            COALESCE(SUM((SELECT COALESCE(SUM(mp.amount), 0) FROM mounting_payments mp WHERE mp.trip_id = t.id AND mp.kind = 'payment'
+                AND mp.status = 'active' AND mp.approval_status = 'approved' AND mp.paid_date < ?)), 0) AS paid_before
+        FROM mounting_trips t WHERE $w");
+    $st->execute(array_merge([$from], $p));
+    $r = $st->fetch(PDO::FETCH_ASSOC);
+    return ['as_on' => $from, 'entries' => (int)$r['entries'], 'billed' => round((float)$r['billed'], 2),
+            'paid_before' => round((float)$r['paid_before'], 2), 'opening_due' => round((float)$r['billed'] - (float)$r['paid_before'], 2),
+            'old_pending' => round(max(0, (float)$r['old_pending']), 2)];
+}
+
 function listMountingTrips(PDO $pdo, array $f = []) {
     $where = ['1=1'];
     $p = [];

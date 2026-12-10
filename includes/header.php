@@ -438,7 +438,8 @@ $activeEntity = getActiveEntity();
                 <div class="fy-switcher" style="position: relative;">
                     <select onchange="const urlParams = new URLSearchParams(window.location.search); urlParams.set('set_fy', this.value); window.location.search = urlParams.toString();" style="background: #f1f5f9; border: 1px solid #e2e8f0; padding: 0.35rem 0.65rem; border-radius: 8px; font-size: 0.78rem; font-weight: 700; color: #475569; cursor: pointer; font-family: inherit;">
                         <?php 
-                        $fyOptions = ['25-26', '26-27', '27-28'];
+                        include_once __DIR__ . '/fy_functions.php';
+                        $fyOptions = fyList(); // company's first FY up to 5 years ahead (Admin Settings can open more)
                         $currentSessionFY = $_SESSION['active_financial_year'] ?? '26-27';
                         foreach ($fyOptions as $fy): 
                         ?>

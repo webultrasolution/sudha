@@ -285,7 +285,170 @@ include_once __DIR__ . '/../../includes/header.php';
 
         </div>
     </form>
+
+    <!-- Financial Year Settings (independent from company form) -->
+    <div class="card" style="padding: 2rem; border-radius: 20px; margin-top: 2rem;" id="fySettingsCard">
+        <h3 style="font-size: 1.1rem; font-weight: 800; color: #0f172a; margin: 0 0 1.25rem; border-bottom: 1px solid #f1f5f9; padding-bottom: 1rem;">
+            <i class="fas fa-calendar-alt" style="color: var(--primary);"></i> Financial Year
+        </h3>
+        <div id="fyCardBody" style="color: #64748b; font-size: 0.9rem;">Loading financial year settings…</div>
+    </div>
 </div>
+
+<script>
+(function() {
+    const FY_API = '<?php echo BASE_URL; ?>ajax/fy_settings.php';
+    const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const fyLabel = code => {
+        if (!code || !/^\d{2}-\d{2}$/.test(code)) return code || '';
+        const y1 = 2000 + parseInt(code.slice(0, 2), 10);
+        return `FY ${y1}-${code.slice(3, 5)}`;
+    };
+    const nextFyCode = code => {
+        if (!code || !/^\d{2}-\d{2}$/.test(code)) return '';
+        const y1 = parseInt(code.slice(0, 2), 10) + 1;
+        const y2 = (y1 + 1) % 100;
+        return String(y1).padStart(2, '0') + '-' + String(y2).padStart(2, '0');
+    };
+    const toastFy = (icon, title) => {
+        if (window.Swal) {
+            Swal.fire({icon, title, toast: icon === 'success', position: icon === 'success' ? 'top-end' : 'center', timer: icon === 'success' ? 2200 : undefined, showConfirmButton: icon !== 'success'});
+        } else {
+            alert(title);
+        }
+    };
+
+    function renderFyCard(d) {
+        const body = document.getElementById('fyCardBody');
+        const list = Array.isArray(d.list) ? d.list : [];
+        const saved = d.saved_current || '';
+        const nextCode = nextFyCode(d.last);
+        const sysLabel = fyLabel(d.system);
+
+        const opts = [`<option value="">Follow today's date (${escHtml(sysLabel)})</option>`]
+            .concat(list.map(c => `<option value="${escHtml(c)}" ${c === saved ? 'selected' : ''}>${escHtml(fyLabel(c))}</option>`))
+            .join('');
+
+        const numRows = (d.numbering || []).length
+            ? d.numbering.map(n => {
+                const prefix = String(n.prefix || '').replace(/\{FY\}/g, n.financial_year || d.current || '');
+                return `<tr>
+                    <td style="padding: 0.5rem 0.65rem; border-bottom: 1px solid #f1f5f9; font-weight: 600; color: #0f172a;">${escHtml(n.module_key)}</td>
+                    <td style="padding: 0.5rem 0.65rem; border-bottom: 1px solid #f1f5f9; font-family: monospace;">${escHtml(prefix)}</td>
+                    <td style="padding: 0.5rem 0.65rem; border-bottom: 1px solid #f1f5f9; text-align: right; font-weight: 700;">${escHtml(n.next_value)}</td>
+                </tr>`;
+            }).join('')
+            : `<tr><td colspan="3" style="padding: 0.75rem; text-align: center; color: #94a3b8;">No series started in ${escHtml(fyLabel(d.current))} yet — each will start at 1 on first use.</td></tr>`;
+
+        body.innerHTML = `
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: start;">
+                <div>
+                    <div class="form-group" style="margin-bottom: 0.75rem;">
+                        <label for="fyCurrentSelect">Company's current financial year</label>
+                        <div style="display: flex; gap: 0.6rem; align-items: center;">
+                            <select id="fyCurrentSelect" style="flex: 1; padding: 0.65rem 0.75rem; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 0.92rem; background: #fff;">${opts}</select>
+                            <button type="button" id="fySaveBtn" class="btn btn-primary" style="padding: 0.65rem 1.1rem; border-radius: 8px; white-space: nowrap;">
+                                <i class="fas fa-save"></i> Save
+                            </button>
+                        </div>
+                    </div>
+                    <p style="font-size: 0.8rem; color: #64748b; margin: 0 0 1.25rem; line-height: 1.45;">
+                        Users start in this FY after login; new invoice / booking / PO numbers use the FY they are working in, and a new FY starts each series at 1.
+                    </p>
+
+                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1rem;">
+                        <div style="font-size: 0.75rem; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 0.35rem;">Financial years available</div>
+                        <div style="font-size: 0.95rem; font-weight: 700; color: #0f172a; margin-bottom: 0.75rem;">
+                            ${escHtml(fyLabel(d.first))} … ${escHtml(fyLabel(d.last))}
+                        </div>
+                        <button type="button" id="fyAddNextBtn" class="btn" style="background: #fff; color: #0f766e; border: 1px solid #99f6e4; font-weight: 700; padding: 0.55rem 0.95rem; border-radius: 8px;">
+                            <i class="fas fa-plus"></i> Open next financial year (${escHtml(fyLabel(nextCode))})
+                        </button>
+                    </div>
+                </div>
+
+                <div>
+                    <div style="font-size: 0.8rem; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 0.5rem;">
+                        Numbering in ${escHtml(fyLabel(d.current))}
+                    </div>
+                    <div style="border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; background: #fff;">
+                        <table style="width: 100%; border-collapse: collapse; font-size: 0.82rem;">
+                            <thead style="background: #f8fafc;">
+                                <tr>
+                                    <th style="padding: 0.5rem 0.65rem; text-align: left; font-size: 0.72rem; color: #64748b; text-transform: uppercase;">Module</th>
+                                    <th style="padding: 0.5rem 0.65rem; text-align: left; font-size: 0.72rem; color: #64748b; text-transform: uppercase;">Prefix</th>
+                                    <th style="padding: 0.5rem 0.65rem; text-align: right; font-size: 0.72rem; color: #64748b; text-transform: uppercase;">Next No.</th>
+                                </tr>
+                            </thead>
+                            <tbody>${numRows}</tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        document.getElementById('fySaveBtn').onclick = async () => {
+            const btn = document.getElementById('fySaveBtn');
+            btn.disabled = true;
+            try {
+                const fd = new FormData();
+                fd.append('action', 'save');
+                fd.append('current', document.getElementById('fyCurrentSelect').value);
+                const res = await fetch(FY_API, {method: 'POST', body: fd});
+                const out = await res.json();
+                if (!out.success) throw new Error(out.message || 'Failed to save financial year.');
+                toastFy('success', out.message || 'Financial year settings saved.');
+                renderFyCard(out);
+            } catch (e) {
+                toastFy('error', e.message || 'Failed to save.');
+                btn.disabled = false;
+            }
+        };
+
+        document.getElementById('fyAddNextBtn').onclick = async () => {
+            const lbl = fyLabel(nextCode);
+            if (window.Swal) {
+                const r = await Swal.fire({
+                    title: `Open ${lbl}?`,
+                    text: 'This adds one more financial year at the end of the company list.',
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: `Open ${lbl}`
+                });
+                if (!r.isConfirmed) return;
+            } else if (!confirm(`Open ${lbl}?`)) {
+                return;
+            }
+            const btn = document.getElementById('fyAddNextBtn');
+            btn.disabled = true;
+            try {
+                const fd = new FormData();
+                fd.append('action', 'save');
+                fd.append('add_next', '1');
+                const res = await fetch(FY_API, {method: 'POST', body: fd});
+                const out = await res.json();
+                if (!out.success) throw new Error(out.message || 'Failed to open next FY.');
+                toastFy('success', out.message || `${lbl} opened.`);
+                renderFyCard(out);
+            } catch (e) {
+                toastFy('error', e.message || 'Failed to open next FY.');
+                btn.disabled = false;
+            }
+        };
+    }
+
+    fetch(FY_API + '?action=info')
+        .then(r => r.json())
+        .then(d => {
+            if (!d.success) throw new Error(d.message || 'Could not load FY settings.');
+            renderFyCard(d);
+        })
+        .catch(e => {
+            const body = document.getElementById('fyCardBody');
+            if (body) body.innerHTML = `<span style="color:#dc2626">${escHtml(e.message)}</span>`;
+        });
+})();
+</script>
 
 <style>
 .card { background: white; border: 1px solid #f1f5f9; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }

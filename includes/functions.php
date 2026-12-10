@@ -299,10 +299,12 @@ function generateSequenceNumber($pdo, $moduleKey, $date = null, $entityId = null
             $padding = $def['padding'];
         }
         
+        // A new financial year starts every series at 1 (the 24 / 34 starts only continued the old
+        // invoice numbers in FY 26-27, the year this software started)
         $nextValue = 1;
-        if ($moduleKey === 'invoice_1') {
+        if ($fy === '26-27' && $moduleKey === 'invoice_1') {
             $nextValue = 24;
-        } elseif ($moduleKey === 'invoice_2') {
+        } elseif ($fy === '26-27' && $moduleKey === 'invoice_2') {
             $nextValue = 34;
         }
         
@@ -379,10 +381,12 @@ function getPreviewSequenceNumber($pdo, $moduleKey, $date = null, $entityId = nu
             $padding = $def['padding'];
         }
         
+        // A new financial year starts every series at 1 (the 24 / 34 starts only continued the old
+        // invoice numbers in FY 26-27, the year this software started)
         $nextValue = 1;
-        if ($moduleKey === 'invoice_1') {
+        if ($fy === '26-27' && $moduleKey === 'invoice_1') {
             $nextValue = 24;
-        } elseif ($moduleKey === 'invoice_2') {
+        } elseif ($fy === '26-27' && $moduleKey === 'invoice_2') {
             $nextValue = 34;
         }
     } else {
@@ -864,7 +868,8 @@ function amountInWords($number) {
 function getSetting($key, $default = '') {
     global $pdo;
     static $settings = [];
-    
+    if ($key === '__reload__') { $settings = []; return $default; } // after saving settings
+
     if (empty($settings)) {
         try {
             $stmt = $pdo->query("SELECT setting_key, setting_value FROM settings");
@@ -901,7 +906,8 @@ function getActiveEntity() {
 
     // Handle switching financial year
     if (isset($_GET['set_fy'])) {
-        $_SESSION['active_financial_year'] = $_GET['set_fy'];
+        include_once __DIR__ . '/fy_functions.php';
+        if (in_array($_GET['set_fy'], fyList(), true)) $_SESSION['active_financial_year'] = $_GET['set_fy'];
         // Remove only set_fy parameter and redirect
         $queryParams = $_GET;
         unset($queryParams['set_fy']);
@@ -915,18 +921,9 @@ function getActiveEntity() {
     }
 
     if (!isset($_SESSION['active_financial_year'])) {
-        // Default to the current system financial year
-        $timestamp = time();
-        $month = intval(date('m', $timestamp));
-        $year = intval(date('y', $timestamp));
-        if ($month >= 4) {
-            $startYear = $year;
-            $endYear = $year + 1;
-        } else {
-            $startYear = $year - 1;
-            $endYear = $year;
-        }
-        $_SESSION['active_financial_year'] = sprintf("%02d-%02d", $startYear, $endYear);
+        // Start in the company's current FY (Admin Settings), else today's financial year
+        include_once __DIR__ . '/fy_functions.php';
+        $_SESSION['active_financial_year'] = fyDefault();
     }
 
     if (!isset($_SESSION['active_entity_id'])) {

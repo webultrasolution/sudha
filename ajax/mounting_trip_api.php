@@ -78,7 +78,13 @@ try {
             foreach (['from', 'to'] as $k) {
                 if ($f[$k] && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $f[$k])) $f[$k] = null;
             }
-            echo json_encode(['success' => true, 'trips' => listMountingTrips($pdo, $f)]);
+            // No dates typed: the FY chosen in the header (all=1 shows every year). Dues of earlier years come as opening.
+            include_once __DIR__ . '/../includes/fy_functions.php';
+            $fyR = fyRange();
+            if (!$f['from'] && !$f['to'] && empty($_GET['all'])) { $f['from'] = $fyR['from']; $f['to'] = $fyR['to']; }
+            $opening = $f['from'] ? mountingOpeningDue($pdo, $f['from'], $f['contractor'], $entityId) : null;
+            echo json_encode(['success' => true, 'trips' => listMountingTrips($pdo, $f), 'opening' => $opening,
+                              'period' => ['from' => $f['from'], 'to' => $f['to'], 'fy_label' => $fyR['label']]]);
             break;
 
         case 'get':

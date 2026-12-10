@@ -67,6 +67,7 @@ tr.rev td { color: #94a3b8; }
         <div>
             <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a;">Flex Mounting Register</h2>
             <div style="font-size:.78rem;color:#64748b;">Labour contractor trips, site-wise cost split and contractor payments. Approved trips go into each site's P&amp;L.</div>
+            <div id="fmPeriodLine" style="font-size:.76rem;color:#0f766e;font-weight:700;margin-top:3px;"></div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
             <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -77,11 +78,12 @@ tr.rev td { color: #94a3b8; }
     </div>
 
     <div class="fm-cards">
+        <div class="fm-card" id="cOpenCard" hidden><div class="lbl" id="cOpenLbl">Opening due</div><div class="val" id="cOpenVal" style="color:#b45309">₹0</div><div id="cOpenSub" style="font-size:.7rem;color:#64748b;margin-top:2px"></div></div>
         <div class="fm-card"><div class="lbl">Entries</div><div class="val" id="cTrips">0</div></div>
         <div class="fm-card"><div class="lbl">Total Sqft</div><div class="val" id="cSqft">0</div></div>
         <div class="fm-card"><div class="lbl">Total Expense (approved)</div><div class="val" id="cTotal">₹0</div></div>
         <div class="fm-card"><div class="lbl">Paid to Contractors</div><div class="val" id="cPaid" style="color:#2563eb">₹0</div></div>
-        <div class="fm-card"><div class="lbl">Pending Payment</div><div class="val" id="cPending" style="color:#dc2626">₹0</div></div>
+        <div class="fm-card"><div class="lbl">Pending (this period)</div><div class="val" id="cPending" style="color:#dc2626">₹0</div></div>
     </div>
 
     <div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap" role="tablist">
@@ -95,8 +97,9 @@ tr.rev td { color: #94a3b8; }
         <select id="fApproval"><option value="">All approval</option><option value="pending_approval">Pending approval</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select>
         <select id="fPayment"><option value="">All payment</option><option value="pending">Unpaid</option><option value="partial">Partly paid</option><option value="paid">Paid</option></select>
         <select id="fPayList" hidden><option value="">All payments</option><option value="active">Active</option><option value="reversed">Reverted</option></select>
-        <button class="fm-btn primary sm" onclick="reloadTab()"><i class="fas fa-search"></i> Filter</button>
+        <button class="fm-btn primary sm" onclick="applyFilters()"><i class="fas fa-search"></i> Filter</button>
         <button class="fm-btn ghost sm" onclick="resetFilters()"><i class="fas fa-undo"></i> Reset</button>
+        <button class="fm-btn ghost sm" id="btnAllYears" onclick="showAllYears()"><i class="fas fa-infinity"></i> All years</button>
         <button class="fm-btn ghost sm" onclick="exportCsv()" style="margin-left:auto"><i class="fas fa-file-csv"></i> Export CSV</button>
     </div>
 
@@ -345,13 +348,37 @@ async function api(method, params) {
 const SwalX = Swal.mixin({showCloseButton: true});
 function toast(icon, title) { SwalX.fire({icon, title, timer: icon === 'success' ? 1600 : undefined, showConfirmButton: icon !== 'success'}); }
 
+let ALL_YEARS = false;
 async function loadTrips() {
     try {
-        const d = await api('GET', {action: 'list', from: fFrom.value, to: fTo.value, contractor: fContractor.value.trim(), approval_status: fApproval.value, payment_status: fPayment.value});
-        TRIPS = d.trips; renderTrips();
+        const params = {action: 'list', from: fFrom.value, to: fTo.value, contractor: fContractor.value.trim(), approval_status: fApproval.value, payment_status: fPayment.value};
+        if (ALL_YEARS) params.all = 1;
+        const d = await api('GET', params);
+        TRIPS = d.trips;
+        const per = d.period || {};
+        if (ALL_YEARS || (!per.from && !per.to && !per.fy_label)) {
+            fmPeriodLine.textContent = 'Showing all years';
+        } else if (per.fy_label && per.from && per.to && !fFrom.value && !fTo.value) {
+            fmPeriodLine.textContent = `Showing ${per.fy_label} (${fmtDate(per.from)} – ${fmtDate(per.to)})`;
+        } else {
+            fmPeriodLine.textContent = `Showing ${per.from ? fmtDate(per.from) : 'start'} – ${per.to ? fmtDate(per.to) : 'today'}`;
+        }
+        const op = d.opening;
+        if (op) {
+            cOpenCard.hidden = false;
+            cOpenLbl.textContent = 'Opening due (b/f on ' + fmtDate(op.as_on) + ')';
+            cOpenVal.textContent = inr(op.opening_due);
+            cOpenSub.textContent = +op.old_pending > 0 ? 'Old entries still unpaid today: ' + inr(op.old_pending) : '';
+        } else {
+            cOpenCard.hidden = true;
+        }
+        btnAllYears.className = 'fm-btn sm ' + (ALL_YEARS ? 'primary' : 'ghost');
+        renderTrips();
     } catch (e) { tripRows.innerHTML = `<tr><td colspan="17" style="text-align:center;padding:2rem;color:#dc2626">${esc(e.message)}</td></tr>`; }
 }
-function resetFilters() { fFrom.value = fTo.value = fContractor.value = fApproval.value = fPayment.value = fPayList.value = ''; reloadTab(); }
+function applyFilters() { if (fFrom.value || fTo.value) ALL_YEARS = false; reloadTab(); }
+function showAllYears() { ALL_YEARS = true; fFrom.value = ''; fTo.value = ''; reloadTab(); }
+function resetFilters() { ALL_YEARS = false; fFrom.value = fTo.value = fContractor.value = fApproval.value = fPayment.value = fPayList.value = ''; reloadTab(); }
 let TAB = 'entries', PAYS = [];
 function showTab(t) {
     TAB = t;
@@ -365,7 +392,9 @@ function showTab(t) {
 function reloadTab() { loadTrips(); if (TAB === 'payments') loadPayList(); }
 async function loadPayList() {
     try {
-        const d = await api('GET', {action: 'payment_list', from: fFrom.value, to: fTo.value, contractor: fContractor.value.trim(), status: fPayList.value});
+        const payParams = {action: 'payment_list', from: fFrom.value, to: fTo.value, contractor: fContractor.value.trim(), status: fPayList.value};
+        if (ALL_YEARS) payParams.all = 1;
+        const d = await api('GET', payParams);
         PAYS = d.payments;
         let tot = 0;
         payListRows.innerHTML = PAYS.length ? PAYS.map(p => {

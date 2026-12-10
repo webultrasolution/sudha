@@ -216,13 +216,8 @@ if ($canViewFinancials) {
     list($fyStartPart, $fyEndPart) = explode('-', $currentFY);
     $fyStartYearInt = 2000 + intval($fyStartPart);
 
-    $availableFYs = [];
-    for ($i = 0; $i < 4; $i++) {
-        $sYear = $fyStartYearInt - $i;
-        $eYear = $sYear + 1;
-        $fyString = sprintf("%02d-%02d", $sYear % 100, $eYear % 100);
-        $availableFYs[] = $fyString;
-    }
+    include_once __DIR__ . '/includes/fy_functions.php';
+    $availableFYs = array_reverse(fyList()); // same years as the header switcher, newest first
 
     $dateCondInvoice = "1=1";
     $dateCondPayment = "1=1";
