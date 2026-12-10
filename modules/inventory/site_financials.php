@@ -340,11 +340,8 @@ include_once __DIR__ . '/../../includes/header.php';
                         ₹<?php echo number_format($profit, 2); ?>
                     </div>
                 </div>
-                <span style="background: <?php echo $profit >= 0 ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)'; ?>; color: <?php echo $profit >= 0 ? '#34d399' : '#fca5a5'; ?>; padding: 2px 6px; border-radius: 8px; font-size: 0.65rem; font-weight: 700; border: 1px solid <?php echo $profit >= 0 ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'; ?>;">
-                    <?php echo $profit >= 0 ? '+' : ''; ?><?php echo number_format($margin, 1); ?>% Margin
-                </span>
-                <span title="Profit ÷ cost (as on the dashboard Top 10)" style="background: rgba(148,163,184,0.15); color: #e2e8f0; padding: 2px 6px; border-radius: 8px; font-size: 0.65rem; font-weight: 700; border: 1px solid rgba(148,163,184,0.3);">
-                    <?php echo $total_expenses > 0 ? number_format($profit / $total_expenses * 100, 1) . '% on cost' : 'No cost'; ?>
+                <span title="Margin = profit ÷ cost (same as the dashboard Top 10)" style="background: <?php echo $profit >= 0 ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)'; ?>; color: <?php echo $profit >= 0 ? '#34d399' : '#fca5a5'; ?>; padding: 2px 6px; border-radius: 8px; font-size: 0.65rem; font-weight: 700; border: 1px solid <?php echo $profit >= 0 ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'; ?>;">
+                    <?php echo $total_expenses > 0 ? ($profit >= 0 ? '+' : '') . number_format($profit / $total_expenses * 100, 1) . '% Margin' : 'No cost'; ?>
                 </span>
             </div>
         </div>
