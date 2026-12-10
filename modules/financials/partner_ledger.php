@@ -875,6 +875,16 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
                             </a>
                         <?php endif; ?>
                         
+                        <?php if ($pType === 'client' && $item['type'] === 'invoice' && ($item['sub_type'] ?? '') === 'rental_tax' && !empty($item['is_quotation']) && hasRole('admin')): ?>
+                            <button onclick="deleteQuotation(<?php echo (int)$item['id']; ?>, '<?php echo addslashes(htmlspecialchars($item['ref'])); ?>')"
+                                style="background: #ffffff; color: #dc2626; border: 1px solid #fecaca; width: 28px; height: 28px; border-radius: 6px; font-size: 0.8rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;"
+                                onmouseover="this.style.background='#fef2f2'"
+                                onmouseout="this.style.background='#ffffff'"
+                                title="Delete Quotation (admin)">
+                                <i class="fas fa-trash-alt"></i>
+                            </button>
+                        <?php endif; ?>
+
                         <?php if ($item['type'] === 'payment'): ?>
                             <a href="payment_advice_voucher.php?id=<?php echo $item['id']; ?>" target="_blank" 
                                 style="background: #ffffff; color: #0284c7; border: 1px solid #bae6fd; width: 28px; height: 28px; border-radius: 6px; font-size: 0.8rem; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; transition: all 0.2s;"
@@ -2093,6 +2103,33 @@ function payAgainstPO(clientId, poAmount, poRef, poId, invoiceNo, invDate, campa
         };
     }
     openBulkPaymentModal([item]);
+}
+
+// Admin only: delete a non-GST Quotation bill (refused by the server while payments are linked to it)
+function deleteQuotation(id, ref) {
+    Swal.fire({
+        icon: 'warning',
+        title: 'Delete Quotation?',
+        html: `<b>${ref}</b> will be removed from this ledger and the booking will become un-billed again.<br><small>It goes to Trash and can be restored.</small>`,
+        showCancelButton: true,
+        confirmButtonText: 'Yes, delete',
+        confirmButtonColor: '#dc2626',
+        cancelButtonColor: '#64748b',
+        showLoaderOnConfirm: true,
+        preConfirm: () => {
+            const fd = new FormData();
+            fd.append('id', id);
+            return fetch('<?php echo BASE_URL; ?>ajax/delete_quotation.php', { method: 'POST', body: fd })
+                .then(r => r.json())
+                .then(d => { if (!d.success) throw new Error(d.message || 'Could not delete'); return d; })
+                .catch(err => Swal.showValidationMessage(err.message));
+        },
+        allowOutsideClick: () => !Swal.isLoading()
+    }).then(res => {
+        if (res.isConfirmed && res.value && res.value.success) {
+            Swal.fire({ icon: 'success', title: res.value.message, timer: 1400, showConfirmButton: false }).then(() => location.reload());
+        }
+    });
 }
 
 function viewInvoice(ref) {
