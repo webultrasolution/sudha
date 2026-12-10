@@ -13,6 +13,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         $location = clean($_POST['location']);
         $city = clean($_POST['city']);
         $district = clean($_POST['district'] ?? '');
+        $state = clean($_POST['state'] ?? '');
         $area = clean($_POST['area'] ?? '');
         $latitude = !empty($_POST['latitude']) ? floatval($_POST['latitude']) : null;
         $longitude = !empty($_POST['longitude']) ? floatval($_POST['longitude']) : null;
@@ -40,8 +41,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 exit;
             }
             try {
-                $stmt = $pdo->prepare("INSERT INTO sites (site_code, name, location, area, city, district, latitude, longitude, type, width, height, facing, light_type, hsn_code, mounting_hsn, vendor_gst, grade, owner_type, vendor_id, card_rate, purchase_rate, available_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-                $stmt->execute([$code, $name, $location, $area, $city, $district, $latitude, $longitude, $type, $width, $height, $facing, $light_type, $hsn_code, $mounting_hsn, $vendor_gst, $grade, $owner_type, $vendor_id, $card_rate, $purchase_rate, $available_from]);
+                $stmt = $pdo->prepare("INSERT INTO sites (site_code, name, location, area, city, district, state, latitude, longitude, type, width, height, facing, light_type, hsn_code, mounting_hsn, vendor_gst, grade, owner_type, vendor_id, card_rate, purchase_rate, available_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                $stmt->execute([$code, $name, $location, $area, $city, $district, $state, $latitude, $longitude, $type, $width, $height, $facing, $light_type, $hsn_code, $mounting_hsn, $vendor_gst, $grade, $owner_type, $vendor_id, $card_rate, $purchase_rate, $available_from]);
                 $site_id = $pdo->lastInsertId();
 
                 // Handle Multi-Image Upload
@@ -75,8 +76,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 exit;
             }
             try {
-                $stmt = $pdo->prepare("UPDATE sites SET site_code=?, name=?, location=?, area=?, city=?, district=?, latitude=?, longitude=?, type=?, width=?, height=?, facing=?, light_type=?, hsn_code=?, mounting_hsn=?, vendor_gst=?, grade=?, owner_type=?, vendor_id=?, card_rate=?, purchase_rate=?, available_from=? WHERE id=?");
-                $stmt->execute([$code, $name, $location, $area, $city, $district, $latitude, $longitude, $type, $width, $height, $facing, $light_type, $hsn_code, $mounting_hsn, $vendor_gst, $grade, $owner_type, $vendor_id, $card_rate, $purchase_rate, $available_from, $id]);
+                $stmt = $pdo->prepare("UPDATE sites SET site_code=?, name=?, location=?, area=?, city=?, district=?, state=?, latitude=?, longitude=?, type=?, width=?, height=?, facing=?, light_type=?, hsn_code=?, mounting_hsn=?, vendor_gst=?, grade=?, owner_type=?, vendor_id=?, card_rate=?, purchase_rate=?, available_from=? WHERE id=?");
+                $stmt->execute([$code, $name, $location, $area, $city, $district, $state, $latitude, $longitude, $type, $width, $height, $facing, $light_type, $hsn_code, $mounting_hsn, $vendor_gst, $grade, $owner_type, $vendor_id, $card_rate, $purchase_rate, $available_from, $id]);
 
                 // Handle Multi-Image Upload (New)
                 if (!empty($_FILES['site_images']['name'][0])) {
@@ -134,64 +135,67 @@ include_once __DIR__ . '/../../includes/header.php';
 $mediaFilter = isset($_GET['media']) ? $_GET['media'] : 'all';
 $search = isset($_GET['search']) ? $_GET['search'] : '';
 
-$where = "WHERE 1=1";
-$params = [];
+$whereNoType = "WHERE 1=1";
+$paramsNoType = [];
 
-if ($mediaFilter !== 'all') {
-    $where .= " AND s.type = ?";
-    $params[] = $mediaFilter;
-}
 if (!empty($_GET['search'])) {
     $search = $_GET['search'];
-    $where .= " AND (s.site_code LIKE ? OR s.name LIKE ? OR s.location LIKE ? OR s.city LIKE ?)";
+    $whereNoType .= " AND (s.site_code LIKE ? OR s.name LIKE ? OR s.location LIKE ? OR s.city LIKE ?)";
     $searchParam = "%$search%";
-    $params[] = $searchParam;
-    $params[] = $searchParam;
-    $params[] = $searchParam;
-    $params[] = $searchParam;
+    $paramsNoType[] = $searchParam;
+    $paramsNoType[] = $searchParam;
+    $paramsNoType[] = $searchParam;
+    $paramsNoType[] = $searchParam;
 }
 if (!empty($_GET['availability']) && $_GET['availability'] === 'available') {
-    $where .= " AND s.status = 'available'";
+    $whereNoType .= " AND s.status = 'available'";
 }
 if (!empty($_GET['owner']) && $_GET['owner'] !== 'all') {
-    $where .= " AND s.owner_type = ?";
-    $params[] = $_GET['owner'];
+    $whereNoType .= " AND s.owner_type = ?";
+    $paramsNoType[] = $_GET['owner'];
 }
 if (!empty($_GET['vendor_id'])) {
-    $where .= " AND s.vendor_id = ?";
-    $params[] = $_GET['vendor_id'];
+    $whereNoType .= " AND s.vendor_id = ?";
+    $paramsNoType[] = $_GET['vendor_id'];
 }
 if (!empty($_GET['district'])) {
-    $where .= " AND s.district = ?";
-    $params[] = $_GET['district'];
+    $whereNoType .= " AND s.district = ?";
+    $paramsNoType[] = $_GET['district'];
 }
 if (!empty($_GET['state'])) {
-    $where .= " AND s.state = ?";
-    $params[] = $_GET['state'];
+    $whereNoType .= " AND s.state = ?";
+    $paramsNoType[] = $_GET['state'];
 }
 if (!empty($_GET['city'])) {
-    $where .= " AND s.city = ?";
-    $params[] = $_GET['city'];
+    $whereNoType .= " AND s.city = ?";
+    $paramsNoType[] = $_GET['city'];
 }
 if (!empty($_GET['location'])) {
-    $where .= " AND s.location = ?";
-    $params[] = $_GET['location'];
+    $whereNoType .= " AND s.location = ?";
+    $paramsNoType[] = $_GET['location'];
 }
 if (!empty($_GET['light'])) {
-    $where .= " AND s.light_type = ?";
-    $params[] = $_GET['light'];
+    $whereNoType .= " AND s.light_type = ?";
+    $paramsNoType[] = $_GET['light'];
 }
 if (!empty($_GET['size'])) {
     $parts = explode('x', strtolower($_GET['size']));
     if (count($parts) === 2) {
-        $where .= " AND s.width = ? AND s.height = ?";
-        $params[] = floatval(trim($parts[0]));
-        $params[] = floatval(trim($parts[1]));
+        $whereNoType .= " AND s.width = ? AND s.height = ?";
+        $paramsNoType[] = floatval(trim($parts[0]));
+        $paramsNoType[] = floatval(trim($parts[1]));
     } else {
         // Fallback just in case
-        $where .= " AND CONCAT(s.width, 'x', s.height) COLLATE utf8mb4_unicode_ci = ? COLLATE utf8mb4_unicode_ci";
-        $params[] = $_GET['size'];
+        $whereNoType .= " AND CONCAT(s.width, 'x', s.height) COLLATE utf8mb4_unicode_ci = ? COLLATE utf8mb4_unicode_ci";
+        $paramsNoType[] = $_GET['size'];
     }
+}
+
+$where = $whereNoType;
+$params = $paramsNoType;
+if ($mediaFilter !== 'all') {
+    $where .= " AND s.type = ?";
+    $params[] = $mediaFilter;
 }
 
 // Query unique values for filters
@@ -206,18 +210,29 @@ $media_types = $pdo->query("SELECT DISTINCT type FROM sites WHERE type IS NOT NU
 // Fetch Media Types Master List for Add/Edit Form
 $all_media_types = $pdo->query("SELECT name FROM media_types ORDER BY name ASC")->fetchAll(PDO::FETCH_COLUMN);
 
-// Counts for Tabs
+// Counts for Tabs (follow active filters except media type)
+$stmtAllCount = $pdo->prepare("SELECT COUNT(*) FROM sites s LEFT JOIN partners p ON s.vendor_id = p.id $whereNoType");
+$stmtAllCount->execute($paramsNoType);
 $counts = [
-    'all' => $pdo->query("SELECT COUNT(*) FROM sites")->fetchColumn()
+    'all' => (int)$stmtAllCount->fetchColumn()
 ];
-foreach ($all_media_types as $mtype) {
-    $stmtCount = $pdo->prepare("SELECT COUNT(*) FROM sites WHERE type = ?");
-    $stmtCount->execute([$mtype]);
-    $counts[$mtype] = $stmtCount->fetchColumn();
+$stmtTypeCounts = $pdo->prepare("SELECT s.type, COUNT(*) as cnt FROM sites s LEFT JOIN partners p ON s.vendor_id = p.id $whereNoType GROUP BY s.type");
+$stmtTypeCounts->execute($paramsNoType);
+foreach ($stmtTypeCounts->fetchAll(PDO::FETCH_ASSOC) as $tc) {
+    if ($tc['type'] !== null && $tc['type'] !== '') {
+        $counts[$tc['type']] = (int)$tc['cnt'];
+    }
 }
 
+// Landlords of self (HA) sites — only once the Landlord module tables exist on this server
+include_once __DIR__ . '/../../includes/landlord_functions.php';
+$llReady = landlordTablesReady($pdo) && canView('landlords');
+$llSelect = $llReady ? "(SELECT GROUP_CONCAT(CONCAT(l.id, '|', l.name, '|', a.end_date) ORDER BY l.name SEPARATOR ';;')
+        FROM landlord_agreements a JOIN landlords l ON l.id = a.landlord_id
+        WHERE a.site_id = s.id AND a.status = 'active' AND a.end_date >= CURDATE()) as landlord_info," : "NULL as landlord_info,";
+
 // Fetch Sites
-$stmt = $pdo->prepare("SELECT s.*, p.name as vendor_name, p.email as vendor_email,
+$stmt = $pdo->prepare("SELECT s.*, p.name as vendor_name, p.email as vendor_email, $llSelect
     (SELECT filename FROM site_images WHERE site_id = s.id ORDER BY id DESC LIMIT 1) as thumbnail_photo,
     (SELECT b.campaign_name FROM booking_items bi JOIN bookings b ON bi.booking_id = b.id WHERE bi.site_id = s.id AND CURDATE() BETWEEN b.start_date AND b.end_date LIMIT 1) as current_campaign,
     (SELECT c.name FROM booking_items bi JOIN bookings b ON bi.booking_id = b.id JOIN partners c ON b.client_id = c.id WHERE bi.site_id = s.id AND CURDATE() BETWEEN b.start_date AND b.end_date LIMIT 1) as current_client,
@@ -229,11 +244,18 @@ $sites = $stmt->fetchAll();
 $vendors = $pdo->query("SELECT id, name FROM partners WHERE type = 'vendor' ORDER BY name ASC")->fetchAll();
 ?>
 
+<?php
+$tabUrl = function ($mediaVal) {
+    $q = $_GET;
+    $q['media'] = $mediaVal;
+    return '?' . http_build_query($q);
+};
+?>
 <div class="inventory-tabs">
-    <a href="?media=all" class="tab <?php echo $mediaFilter == 'all' ? 'active' : ''; ?>">All
+    <a href="<?php echo htmlspecialchars($tabUrl('all')); ?>" class="tab <?php echo $mediaFilter == 'all' ? 'active' : ''; ?>">All
         (<?php echo $counts['all']; ?>)</a>
     <?php foreach ($all_media_types as $mtype): ?>
-        <a href="?media=<?php echo urlencode($mtype); ?>" class="tab <?php echo $mediaFilter == $mtype ? 'active' : ''; ?>">
+        <a href="<?php echo htmlspecialchars($tabUrl($mtype)); ?>" class="tab <?php echo $mediaFilter == $mtype ? 'active' : ''; ?>">
             <?php echo htmlspecialchars($mtype); ?> (<?php echo $counts[$mtype] ?? 0; ?>)
         </a>
     <?php endforeach; ?>
@@ -423,6 +445,8 @@ $vendors = $pdo->query("SELECT id, name FROM partners WHERE type = 'vendor' ORDE
                                     data-site='<?php echo htmlspecialchars(json_encode([
                                         'id' => $s['id'],
                                         'site_code' => $s['site_code'],
+                                        'state' => $s['state'] ?? '',
+                                        'district' => $s['district'] ?? '',
                                         'city' => $s['city'],
                                         'area' => $s['area'] ?? '',
                                         'name' => $s['name'],
@@ -457,10 +481,17 @@ $vendors = $pdo->query("SELECT id, name FROM partners WHERE type = 'vendor' ORDE
                             <?php endif; ?>
                         </td>
                         <td data-label="City / Code">
-                            <div style="font-weight: 700; color: #1e293b;"><?php echo $s['city']; ?></div>
-                            <small style="color: #ef3417ff;"><?php echo $s['area'] ?? ''; ?></small>
-                            <div style="font-size: 0.7rem; color: #94a3b8; font-weight: 600;"><?php echo $s['site_code']; ?>
+                            <div style="font-weight: 700; color: #1e293b;">
+                                <?php echo htmlspecialchars($s['city']); ?>
+                                <?php if (!empty($s['state'])): ?>
+                                    <span style="font-weight: 600; font-size: 0.72rem; color: #64748b;">, <?php echo htmlspecialchars($s['state']); ?></span>
+                                <?php endif; ?>
                             </div>
+                            <?php if (!empty($s['district']) && strcasecmp($s['district'], $s['city']) !== 0): ?>
+                                <div style="font-size: 0.7rem; color: #475569; font-weight: 600;">Dist: <?php echo htmlspecialchars($s['district']); ?></div>
+                            <?php endif; ?>
+                            <small style="color: #ef3417ff;"><?php echo $s['area'] ?? ''; ?></small>
+                            <div style="font-size: 0.7rem; color: #94a3b8; font-weight: 600;"><?php echo $s['site_code']; ?></div>
                         </td>
                         <td data-label="Asset Details">
                             <div style="font-weight: 700; color: #1e293b; margin-bottom: 2px;"><?php echo $s['name']; ?>
@@ -482,6 +513,22 @@ $vendors = $pdo->query("SELECT id, name FROM partners WHERE type = 'vendor' ORDE
                                 <div style="margin-top: 6px; font-size: 0.7rem; background: #fffbeb; border: 1px solid #fef3c7; color: #b45309; padding: 4px 8px; border-radius: 6px; font-weight: 700; display: inline-block;">
                                     <i class="fas fa-business-time"></i> Occupied by: <strong><?php echo htmlspecialchars($s['current_client']); ?></strong>
                                     <br><span style="font-weight: 600; color: #d97706;">(Campaign: <?php echo htmlspecialchars($s['current_campaign']); ?>)</span>
+                                </div>
+                            <?php endif; ?>
+                            <?php if ($llReady && $s['owner_type'] === 'HA'): ?>
+                                <div style="margin-top: 6px; font-size: 0.7rem; font-weight: 700;">
+                                    <?php if (!empty($s['landlord_info'])):
+                                        foreach (explode(';;', $s['landlord_info']) as $llRow): [$llId, $llName, $llEnd] = explode('|', $llRow, 3);
+                                            $llSoon = $llEnd <= date('Y-m-d', strtotime('+90 days')); ?>
+                                        <div style="background: #f0fdfa; border: 1px solid #ccfbf1; color: #0f766e; padding: 3px 8px; border-radius: 6px; display: inline-block; margin: 0 4px 3px 0;">
+                                            <i class="fas fa-house-user"></i> <a href="<?php echo BASE_URL; ?>modules/landlords/view.php?id=<?php echo (int)$llId; ?>" style="color: inherit;"><?php echo htmlspecialchars($llName); ?></a>
+                                            <span style="color: <?php echo $llSoon ? '#b45309' : '#64748b'; ?>; font-weight: 600;">· till <?php echo date('d M Y', strtotime($llEnd)); ?></span>
+                                        </div>
+                                    <?php endforeach; elseif (canAdd('landlords')): ?>
+                                        <a href="<?php echo BASE_URL; ?>modules/landlords/agreement.php?site_id=<?php echo (int)$s['id']; ?>" style="color: #64748b;"><i class="fas fa-plus-circle"></i> Add Landlord</a>
+                                    <?php else: ?>
+                                        <span style="color: #94a3b8;"><i class="fas fa-house-user"></i> No landlord agreement</span>
+                                    <?php endif; ?>
                                 </div>
                             <?php endif; ?>
                         </td>
@@ -546,15 +593,32 @@ $vendors = $pdo->query("SELECT id, name FROM partners WHERE type = 'vendor' ORDE
             <input type="hidden" name="id" id="siteId">
             <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-top: 1rem;">
                 <div class="form-group">
-                    <label>City</label>
-                    <input type="text" name="city" id="f_city" required>
+                    <label>State</label>
+                    <input type="text" name="state" id="f_state" placeholder="e.g. West Bengal" list="site_state_list">
+                    <datalist id="site_state_list">
+                        <option value="West Bengal">
+                        <option value="Bihar">
+                        <option value="Jharkhand">
+                        <option value="Odisha">
+                        <option value="Assam">
+                        <option value="Sikkim">
+                        <option value="Tripura">
+                        <option value="Meghalaya">
+                        <option value="Uttar Pradesh">
+                        <option value="Delhi">
+                        <option value="Maharashtra">
+                    </datalist>
                 </div>
                 <div class="form-group">
                     <label>District</label>
-                    <input type="text" name="district" id="f_district">
+                    <input type="text" name="district" id="f_district" placeholder="e.g. Malda, Murshidabad">
                 </div>
                 <div class="form-group">
-                    <label>Media ID / Code</label>
+                    <label>City <span style="color:red;">*</span></label>
+                    <input type="text" name="city" id="f_city" required placeholder="e.g. Malda, Berhampore">
+                </div>
+                <div class="form-group">
+                    <label>Media ID / Code <span style="color:red;">*</span></label>
                     <input type="text" name="site_code" id="f_code" required>
                 </div>
 
@@ -1280,6 +1344,7 @@ $vendors = $pdo->query("SELECT id, name FROM partners WHERE type = 'vendor' ORDE
         document.getElementById('formAction').value = 'add_site';
         document.getElementById('modalTitle').innerText = 'Add New Advertising Asset';
         form.classList.remove('was-validated');
+        document.getElementById('f_state').value = 'West Bengal';
         document.getElementById('preview-container').innerHTML = '';
         document.getElementById('existing-images').innerHTML = '';
         pendingFiles = []; // Reset pending files
@@ -1506,6 +1571,7 @@ $vendors = $pdo->query("SELECT id, name FROM partners WHERE type = 'vendor' ORDE
         document.getElementById('f_vendor').value = site.vendor_id || '';
         document.getElementById('f_location').value = site.location;
         document.getElementById('f_area').value = site.area || '';
+        document.getElementById('f_state').value = site.state || '';
         document.getElementById('f_city').value = site.city;
         document.getElementById('f_district').value = site.district || '';
         document.getElementById('f_lat').value = site.latitude || '';
