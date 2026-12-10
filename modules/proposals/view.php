@@ -2524,6 +2524,15 @@ function editSiteName(itemId, currentName) {
                 r.style.background = '#f1f5f9';
             });
 
+            // Firefox/Safari only start a drag when data is set
+            if (e.dataTransfer) {
+                e.dataTransfer.effectAllowed = 'move';
+                try { e.dataTransfer.setData('text/plain', row.dataset.itemId || ''); } catch (err) {}
+            }
+            // Let the pointer pass through the floating selection bar while dragging
+            const floatBar = document.getElementById('selectionFloatingBar');
+            if (floatBar) floatBar.style.pointerEvents = 'none';
+
             if (dragGroup.length > 1) {
                 badge.textContent = `Moving ${dragGroup.length} sites`;
                 badge.style.left = (e.clientX + 14) + 'px';
@@ -2532,17 +2541,37 @@ function editSiteName(itemId, currentName) {
             }
         });
 
-        tableBody.addEventListener('dragover', (e) => {
+        // Auto-scroll the page while dragging near the top or bottom edge (long plans)
+        let scrollTimer = null, scrollSpeed = 0;
+        function setAutoScroll(clientY) {
+            const topZone = 110, bottomZone = 150; // bottom zone clears the floating bar
+            if (clientY < topZone) scrollSpeed = -Math.ceil((topZone - clientY) / 6);
+            else if (clientY > window.innerHeight - bottomZone) scrollSpeed = Math.ceil((clientY - (window.innerHeight - bottomZone)) / 6);
+            else scrollSpeed = 0;
+            if (scrollSpeed && !scrollTimer) {
+                scrollTimer = setInterval(() => { if (scrollSpeed) window.scrollBy(0, scrollSpeed); }, 16);
+            } else if (!scrollSpeed && scrollTimer) {
+                clearInterval(scrollTimer); scrollTimer = null;
+            }
+        }
+        function stopAutoScroll() { scrollSpeed = 0; if (scrollTimer) { clearInterval(scrollTimer); scrollTimer = null; } }
+
+        // Listen on the whole document so a drop just outside the rows (gap, header, below the table)
+        // still lands at the last highlighted position instead of doing nothing.
+        document.addEventListener('dragover', (e) => {
             if (dragGroup.length === 0) return;
             e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+            setAutoScroll(e.clientY);
             if (dragGroup.length > 1 && badge.style.display === 'block') {
                 badge.style.left = (e.clientX + 14) + 'px';
                 badge.style.top = (e.clientY + 14) + 'px';
             }
-            const row = e.target.closest('.draggable-row');
+            const row = e.target.closest ? e.target.closest('.draggable-row') : null;
+            if (!row || row.parentElement !== tableBody) return; // keep the last valid position
             clearIndicators();
-            if (!row || dragGroup.includes(row)) {
-                dropTarget = null;
+            if (dragGroup.includes(row)) {
+                dropTarget = null; // over the group itself: dropping here changes nothing
                 return;
             }
             const bounding = row.getBoundingClientRect();
@@ -2551,9 +2580,10 @@ function editSiteName(itemId, currentName) {
             row.classList.add(dropPos === 'before' ? 'drag-drop-before' : 'drag-drop-after');
         });
 
-        tableBody.addEventListener('drop', (e) => {
+        document.addEventListener('drop', (e) => {
             if (dragGroup.length === 0) return;
             e.preventDefault();
+            stopAutoScroll();
             if (dropTarget && !dragGroup.includes(dropTarget)) {
                 if (dropPos === 'before') {
                     dragGroup.forEach(r => dropTarget.before(r));
@@ -2563,11 +2593,17 @@ function editSiteName(itemId, currentName) {
                     }
                 }
                 didDrop = true;
+            } else if (dragGroup.length > 1) {
+                Swal.mixin({ toast: true, position: 'top-end', showConfirmButton: false, timer: 2200 })
+                    .fire({ icon: 'info', title: 'Drop on a site that is not selected' });
             }
         });
 
         tableBody.addEventListener('dragend', () => {
             const shouldSave = didDrop;
+            stopAutoScroll();
+            const floatBar = document.getElementById('selectionFloatingBar');
+            if (floatBar) floatBar.style.pointerEvents = '';
             resetDragState();
             if (shouldSave) {
                 window.saveNewRowOrder();
