@@ -42,14 +42,18 @@ if ($from_date && $to_date) {
     $params_vpr[] = $from_date; $params_vpr[] = $to_date;
 }
 
-// 1. Fetch Revenue & Booking Costs (Client Invoices)
+// 1. Revenue: invoice base amount only — the site's lines on bookings with an approved tax invoice / quotation,
+//    dated by the invoice date (GST not included; bookings not yet invoiced are left out)
+$date_condition_inv = ($from_date && $to_date) ? " AND DATE(COALESCE(i.invoice_date, i.created_at)) BETWEEN ? AND ?" : "";
 $stmtRev = $pdo->prepare("
-    SELECT b.id as booking_id, bi.amount, bi.purchase_amount, bi.start_date, bi.end_date, c.name as client_name, b.created_at
+    SELECT b.id as booking_id, bi.amount, bi.purchase_amount, bi.start_date, bi.end_date, c.name as client_name,
+           COALESCE(i.invoice_date, DATE(i.created_at)) as created_at, i.invoice_number
     FROM booking_items bi
     JOIN bookings b ON bi.booking_id = b.id
     JOIN partners c ON b.client_id = c.id
-    WHERE bi.site_id = ? $date_condition_b
-    ORDER BY b.created_at DESC
+    JOIN invoices i ON i.booking_id = b.id AND i.type = 'tax' AND i.approval_status = 'approved'
+    WHERE bi.site_id = ? $date_condition_inv
+    ORDER BY COALESCE(i.invoice_date, i.created_at) DESC
 ");
 $stmtRev->execute($params_b);
 $invoices = $stmtRev->fetchAll();
@@ -79,13 +83,8 @@ foreach ($pos as $po) {
     $total_expenses += floatval($po['cost']);
 }
 
-// 2b. Traded (TA) site bookings with no vendor PO yet: the booking's purchase amount is the vendor cost
-// (same rule as the Site Profitability ranking, includes/site_profit_functions.php)
-include_once __DIR__ . '/../../includes/site_profit_functions.php';
-$bookingCostRows = siteBookingCostsWithoutPO($pdo, ($from_date && $to_date) ? $from_date : null, ($from_date && $to_date) ? $to_date : null, $id);
-foreach ($bookingCostRows as $bc) {
-    $total_expenses += floatval($bc['amount']);
-}
+// 2b. Booking purchase amounts are not counted: only co-vendor POs are the vendor cost
+$bookingCostRows = [];
 
 // 3. Fetch Printing POs (Printing Expenses)
 $stmtPrint = $pdo->prepare("
@@ -145,7 +144,7 @@ if ($export === 'csv') {
             'date' => strtotime($inv['created_at']),
             'row' => [
                 date('d-M-Y', strtotime($inv['created_at'])),
-                'INV-' . str_pad($inv['booking_id'], 4, '0', STR_PAD_LEFT),
+                $inv['invoice_number'] ?: 'INV-' . str_pad($inv['booking_id'], 4, '0', STR_PAD_LEFT),
                 'Revenue',
                 $inv['client_name'],
                 'Period: ' . ((!empty($inv['start_date']) && $inv['start_date'] !== '0000-00-00') ? date('d/m/y', strtotime($inv['start_date'])) : 'N/A') . ' - ' . ((!empty($inv['end_date']) && $inv['end_date'] !== '0000-00-00') ? date('d/m/y', strtotime($inv['end_date'])) : 'N/A'),
@@ -332,7 +331,7 @@ include_once __DIR__ . '/../../includes/header.php';
                             <?php foreach ($invoices as $inv): ?>
                                 <tr style="background: #f8fafc; transition: all 0.2s;" onmouseover="this.style.background='#f1f5f9';" onmouseout="this.style.background='#f8fafc';">
                                     <td style="padding: 0.65rem 0.75rem; border-top-left-radius: 6px; border-bottom-left-radius: 6px; border: 1px solid #f1f5f9; border-right: none;">
-                                        <div style="font-weight: 700; color: #0f172a; font-size: 0.8rem;">INV-<?php echo str_pad($inv['booking_id'], 4, '0', STR_PAD_LEFT); ?></div>
+                                        <div style="font-weight: 700; color: #0f172a; font-size: 0.8rem;"><?php echo htmlspecialchars($inv['invoice_number'] ?: 'INV-' . str_pad($inv['booking_id'], 4, '0', STR_PAD_LEFT)); ?></div>
                                         <div style="font-size: 0.65rem; color: #64748b;"><?php echo date('M d, y', strtotime($inv['created_at'])); ?></div>
                                     </td>
                                     <td style="padding: 0.65rem 0.75rem; border-top: 1px solid #f1f5f9; border-bottom: 1px solid #f1f5f9;">

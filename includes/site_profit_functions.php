@@ -2,9 +2,9 @@
 /**
  * Site contribution (profit) for every site in one go, using exactly the rules of the per-site P&L
  * (modules/inventory/site_financials.php), so the ranking and a site's own P&L page show the same numbers:
- *   revenue   = booking line amounts on the site (booking created date in range)
- *   costs     = vendor PO lines on the site (PO created date) + vendor printing POs (rate x site sqft, created date)
- *             + on traded (TA) sites, the booking's purchase amount for lines no vendor PO covers yet (booking date)
+ *   revenue   = invoice base amount: the site's booking lines on bookings with an approved tax invoice / quotation
+ *               (invoice date in range; GST not included)
+ *   costs     = co-vendor PO lines on the site, base amount (PO created date) + vendor printing POs (rate x site sqft, created date)
  *             + landlord rent of own (HA) sites, pro rata for the days in range
  *             + Flex Mounting cost on the site (approved entries, entry date)
  *   profit    = revenue - costs; margin = profit / revenue
@@ -53,15 +53,15 @@ function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = n
         $st->execute($range ? [$from, $to] : []);
         return $st->fetchAll(PDO::FETCH_NUM);
     };
-    foreach ($grab("SELECT bi.site_id, COALESCE(SUM(bi.amount), 0), COUNT(DISTINCT b.id) FROM booking_items bi JOIN bookings b ON b.id = bi.booking_id JOIN partners c ON c.id = b.client_id WHERE 1=1", 'b.created_at') as [$sid, $amt, $n]) {
+    // Revenue only from invoiced bookings (approved tax invoice or quotation), on the invoice date
+    foreach ($grab("SELECT bi.site_id, COALESCE(SUM(bi.amount), 0), COUNT(DISTINCT b.id) FROM booking_items bi JOIN bookings b ON b.id = bi.booking_id JOIN partners c ON c.id = b.client_id
+                    JOIN invoices i ON i.booking_id = b.id AND i.type = 'tax' AND i.approval_status = 'approved' WHERE 1=1", 'COALESCE(i.invoice_date, i.created_at)') as [$sid, $amt, $n]) {
         if (isset($rows[$sid])) { $rows[$sid]['revenue'] = floatval($amt); $rows[$sid]['bookings'] = intval($n); }
     }
     foreach ($grab("SELECT pi.site_id, COALESCE(SUM(pi.cost), 0) FROM po_items pi JOIN purchase_orders po ON po.id = pi.po_id JOIN partners v ON v.id = po.vendor_id WHERE 1=1", 'po.created_at') as [$sid, $amt]) {
         if (isset($rows[$sid])) $rows[$sid]['po_cost'] = floatval($amt);
     }
-    foreach (siteBookingCostsWithoutPO($pdo, $range ? $from : null, $range ? $to : null) as $bc) {
-        if (isset($rows[$bc['site_id']])) $rows[$bc['site_id']]['booking_cost'] += floatval($bc['amount']);
-    }
+    // Booking purchase amounts are not a cost any more: only co-vendor POs count (booking_cost stays 0)
     foreach ($grab("SELECT vpr.site_id, COALESCE(SUM(vpr.rate_per_sqft), 0) FROM vendor_printing_rates vpr JOIN partners p ON p.id = vpr.vendor_id WHERE 1=1", 'vpr.created_at') as [$sid, $rate]) {
         if (isset($rows[$sid])) $rows[$sid]['printing_cost'] = floatval($rate) * floatval($rows[$sid]['width']) * floatval($rows[$sid]['height']);
     }
