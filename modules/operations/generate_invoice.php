@@ -129,7 +129,9 @@ foreach ($items as $item) {
     $subtotal += floatval($item['sale_amount']);
 }
 $isInterState = (strtolower(trim($b['client_state'] ?? '')) !== 'west bengal');
-$gst          = calculateGST($subtotal, $isInterState);
+// Non-GST quotation bill: no tax anywhere; the page shows "QUOTATION" instead of "TAX INVOICE"
+$isQuotation  = !empty($invoiceData['is_quotation']);
+$gst          = $isQuotation ? ['cgst' => 0, 'sgst' => 0, 'igst' => 0, 'total' => 0] : calculateGST($subtotal, $isInterState);
 $grand_total  = $subtotal + $gst['total'];
 
 $inv_number = !empty($invoiceData['invoice_number'])
@@ -144,7 +146,7 @@ $inv_date = (!empty($invoiceData['invoice_date']) && $invoiceData['invoice_date'
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Tax Invoice - <?php echo $inv_number; ?></title>
+<title><?php echo $isQuotation ? 'Quotation' : 'Tax Invoice'; ?> - <?php echo htmlspecialchars($inv_number); ?></title>
 <style>
 @page {
     size: A4;
@@ -318,7 +320,7 @@ td:last-child {
 </head>
 <body>
 
-<button class="btn-print" onclick="window.print()">&#128438; PRINT INVOICE</button>
+<button class="btn-print" onclick="window.print()">&#128438; <?php echo $isQuotation ? 'PRINT QUOTATION' : 'PRINT INVOICE'; ?></button>
 
 <div class="invoice-wrapper">
 
@@ -333,7 +335,7 @@ td:last-child {
             <?php endif; ?>
         </div>
         <div style="flex: 1.2; text-align: center; padding-top: 15px;">
-            <div style="font-size: 15px; font-weight: bold; text-decoration: underline; letter-spacing: 1.5px; text-transform: uppercase;">TAX INVOICE</div>
+            <div style="font-size: 15px; font-weight: bold; text-decoration: underline; letter-spacing: 1.5px; text-transform: uppercase;"><?php echo $isQuotation ? 'QUOTATION' : 'TAX INVOICE'; ?></div>
         </div>
         <div style="flex: 0.8; text-align: right; font-style: italic; font-size: 10px; padding-top: 15px; color: #555;">
             Original Copy
@@ -379,22 +381,24 @@ td:last-child {
                     <span class="info-sep">:</span>
                     <span class="info-value"><?php echo $b['client_pan'] ?: 'N/A'; ?></span>
                 </div>
+                <?php if (!$isQuotation): ?>
                 <div class="info-row">
                     <span class="info-label">GSTIN / UIN</span>
                     <span class="info-sep">:</span>
                     <span class="info-value"><?php echo $b['client_gstin'] ?: 'N/A'; ?></span>
                 </div>
+                <?php endif; ?>
             </div>
         </div>
 
         <div class="info-col">
             <div class="info-row">
-                <span class="info-label">Invoice No.</span>
+                <span class="info-label"><?php echo $isQuotation ? 'Quotation No.' : 'Invoice No.'; ?></span>
                 <span class="info-sep">:</span>
                 <span class="info-value"><strong><?php echo htmlspecialchars($inv_number); ?></strong></span>
             </div>
             <div class="info-row">
-                <span class="info-label">Invoice Date</span>
+                <span class="info-label"><?php echo $isQuotation ? 'Quotation Date' : 'Invoice Date'; ?></span>
                 <span class="info-sep">:</span>
                 <span class="info-value"><?php echo $inv_date; ?></span>
             </div>
@@ -403,11 +407,13 @@ td:last-child {
                 <span class="info-sep">:</span>
                 <span class="info-value"><?php echo $company_pan; ?></span>
             </div>
+            <?php if (!$isQuotation): ?>
             <div class="info-row">
                 <span class="info-label">GSTIN</span>
                 <span class="info-sep">:</span>
                 <span class="info-value"><?php echo $company_gstin; ?></span>
             </div>
+            <?php endif; ?>
             <?php if ($company_msme): ?>
             <div class="info-row">
                 <span class="info-label">MSME</span>
@@ -439,7 +445,9 @@ td:last-child {
                 <th style="width:30px;">S.N.</th>
                 <th>LOCATION / DESCRIPTION</th>
                 <th style="width:75px;">TYPE</th>
+                <?php if (!$isQuotation): ?>
                 <th style="width:65px;">HSN/SAC<br>Code</th>
+                <?php endif; ?>
                 <th style="width:60px;">SIZE</th>
                 <th style="width:100px;">PERIOD</th>
                 <th style="width:90px;">Amount (₹)</th>
@@ -489,7 +497,9 @@ td:last-child {
                 <td style="font-size:10px; font-weight:bold; color:#333; text-align:center;">
                     <?php echo $item['invoice_type']; ?>
                 </td>
+                <?php if (!$isQuotation): ?>
                 <td><?php echo htmlspecialchars($item['hsn_code'] ?: '998366'); ?></td>
+                <?php endif; ?>
                 <td>
                     <?php echo $item['width']; ?>'&times;<?php echo $item['height']; ?>'
                     <?php if (intval($item['unit'] ?? 1) > 1): ?>
@@ -520,6 +530,7 @@ td:last-child {
             </tr>
             <?php endforeach; ?>
 
+            <?php if (!$isQuotation): ?>
             <!-- Total Before Tax -->
             <tr class="gst-row" style="font-weight: bold; border-top: 1.5px solid #000;">
                 <td colspan="6" style="text-align:right; padding-right:10px;">Total Before Tax</td>
@@ -539,16 +550,18 @@ td:last-child {
                 <td colspan="6" style="text-align:right; padding-right:10px;">IGST (<?php echo $isInterState ? '18' : '0'; ?>%)</td>
                 <td style="text-align:right; padding-right:10px;"><?php echo number_format($gst['igst'], 2); ?></td>
             </tr>
+            <?php endif; ?>
 
             <!-- Grand Total -->
             <tr class="totals-row">
-                <td colspan="6" style="text-align:right; padding-right:10px; font-size:12px;">Grand Total</td>
+                <td colspan="<?php echo $isQuotation ? 5 : 6; ?>" style="text-align:right; padding-right:10px; font-size:12px;">Grand Total</td>
                 <td style="text-align:right; padding-right:10px; font-weight:bold; font-size:12px;"><?php echo number_format($grand_total, 2); ?></td>
             </tr>
         </tbody>
     </table>
 
     <div class="avoid-break">
+        <?php if (!$isQuotation): ?>
         <!-- ── HSN/SAC TAX BREAKDOWN ── -->
         <?php
         // Group items by HSN code
@@ -584,6 +597,7 @@ td:last-child {
                 <?php endforeach; ?>
             </tbody>
         </table>
+        <?php endif; ?>
 
         <!-- ── AMOUNT IN WORDS ── -->
         <div style="padding:10px; border-top:1px solid #000; border-bottom:1px solid #000; font-size:11px;">
@@ -606,14 +620,16 @@ td:last-child {
                     $company_ms = (stripos($company_name, 'M/S') === 0 || stripos($company_name, 'M/s') === 0) ? $company_name : 'M/S ' . $company_name;
                     if (!empty($company_terms)): ?>
                         <?php echo nl2br(htmlspecialchars(str_ireplace('M/S Sudha Creative', $company_ms, $company_terms))); ?>
-                        <?php if (stripos($company_terms, '48(4)') === false): ?>
+                        <?php if (!$isQuotation && stripos($company_terms, '48(4)') === false): ?>
                             <div>It is declared that <?php echo htmlspecialchars($company_ms); ?> is not required to issue E-Invoice in terms of rule 48(4) CGST rules, 2017.</div>
                         <?php endif; ?>
                     <?php else: ?>
                         <div>E.&amp; O.E.</div>
                         <div>1. Interest @ 18% p.a. will be charged if the payment is not made within the stipulated time.</div>
                         <div>2. Subject to &lsquo;Malda&rsquo; Jurisdiction only.</div>
+                        <?php if (!$isQuotation): ?>
                         <div>3. It is declared that <?php echo htmlspecialchars($company_ms); ?> is not required to issue E-Invoice in terms of rule 48(4) CGST rules, 2017.</div>
+                        <?php endif; ?>
                     <?php endif; ?>
                 </div>
             </div>
@@ -633,7 +649,7 @@ td:last-child {
 </div><!-- /.invoice-wrapper -->
 
 <div style="max-width:780px; margin:8px auto; text-align:center; font-size:9px; color:#999;">
-    This is a computer generated invoice and does not require a physical signature.
+    This is a computer generated <?php echo $isQuotation ? 'quotation' : 'invoice'; ?> and does not require a physical signature.
 </div>
 
 </body>

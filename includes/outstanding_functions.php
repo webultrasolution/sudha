@@ -74,11 +74,12 @@ function getOutstandingStatement($pdo, $partnerId, $pType, $entityId, $creditDay
     $bills = $isVendor ? outstandingVendorBills($pdo, $partnerId, $entityId) : [];
 
     if (!$isVendor) {
-    // 1. Tax invoices (rental bookings)
+    // 1. Tax invoices (rental bookings); non-GST quotation bills are listed with kind 'Quotation'
+    $qtnCol = (bool)$pdo->query("SHOW COLUMNS FROM invoices LIKE 'is_quotation'")->fetch();
     $sql = "SELECT i.id, i.invoice_number AS bill_no, DATE(COALESCE(i.invoice_date, i.created_at)) AS bill_date, i.total_amount AS total,
                    i.sub_total AS base, b.start_date AS period_from, b.end_date AS period_to,
                    b.customer_po_no, b.customer_po_date,
-                   b.campaign_name, b.brand_name, 'Tax Invoice' AS kind
+                   b.campaign_name, b.brand_name, " . ($qtnCol ? "IF(i.is_quotation = 1, 'Quotation', 'Tax Invoice')" : "'Tax Invoice'") . " AS kind
             FROM invoices i JOIN bookings b ON i.booking_id = b.id
             WHERE b.client_id = ? AND i.approval_status = 'approved'" . ($entityId ? " AND i.entity_id = ?" : "");
     $stmt = $pdo->prepare($sql);

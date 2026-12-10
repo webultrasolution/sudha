@@ -4,6 +4,7 @@ include_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/ajax_auth.php';
 include_once __DIR__ . '/../includes/functions.php';
 include_once __DIR__ . '/../includes/upload_validator.php';
+include_once __DIR__ . '/../includes/quotation_functions.php';
 
 header('Content-Type: application/json');
 
@@ -25,6 +26,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (!in_array($invoice_type, ['tax', 'ro'])) {
             $invoice_type = 'tax';
+        }
+        // Bill kind for the booking's final bill: GST tax invoice or non-GST quotation
+        $billKind = ($_POST['bill_kind'] ?? 'tax') === 'quotation' ? 'quotation' : 'tax';
+        $isQuotation = ($billKind === 'quotation' && $invoice_type === 'tax');
+        if ($isQuotation && !quotationColumnReady($pdo)) {
+            echo json_encode(['success' => false, 'message' => 'Quotation bills are not enabled on this server yet.']);
+            exit;
         }
 
         if (!$booking_id) {
@@ -97,7 +105,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $stmt = $pdo->prepare($sql);
     if ($stmt->execute($params)) {
         // Automatically create record in 'invoices' table if it doesn't exist
-        $checkInvoice = $pdo->prepare("SELECT id, approval_status FROM invoices WHERE booking_id = ? AND type = ?");
+        $checkInvoice = $pdo->prepare("SELECT id, approval_status" . (quotationColumnReady($pdo) ? ", is_quotation" : ", 0 AS is_quotation") . " FROM invoices WHERE booking_id = ? AND type = ?");
         $checkInvoice->execute([$booking_id, $invoice_type]);
         $existing = $checkInvoice->fetch();
 
@@ -122,7 +130,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 exit;
             }
             
-            if ($invoice_type === 'tax') {
+            if (billNumberTaken($pdo, $invNo)) {
+                echo json_encode(['success' => false, 'message' => "Number $invNo is already used by another bill."]);
+                exit;
+            }
+            if ($isQuotation) {
+                syncQuotationSequence($pdo, $invNo, $entityId);
+            } elseif ($invoice_type === 'tax') {
                 syncSequenceNextValue($pdo, 'invoice', $invNo, $entityId);
             }
             
@@ -142,11 +156,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 $igst = $tax_amount;
             }
+            $invTotal = $bookingData['grand_total'];
+            if ($isQuotation) { // non-GST: base amount only
+                $cgst = $sgst = $igst = 0;
+                $invTotal = $bookingData['total_amount'];
+            }
             
-            $stmtInsert = $pdo->prepare("INSERT INTO invoices (invoice_number, booking_id, entity_id, type, sub_total, cgst, sgst, igst, total_amount, payment_status, approval_status, invoice_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unpaid', ?, ?)");
-            $stmtInsert->execute([$invNo, $booking_id, $entityId, $invoice_type, $bookingData['total_amount'], $cgst, $sgst, $igst, $bookingData['grand_total'], $approvalStatus, $custom_invoice_date]);
+            if (quotationColumnReady($pdo)) {
+                $stmtInsert = $pdo->prepare("INSERT INTO invoices (invoice_number, booking_id, entity_id, type, is_quotation, sub_total, cgst, sgst, igst, total_amount, payment_status, approval_status, invoice_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unpaid', ?, ?)");
+                $stmtInsert->execute([$invNo, $booking_id, $entityId, $invoice_type, $isQuotation ? 1 : 0, $bookingData['total_amount'], $cgst, $sgst, $igst, $invTotal, $approvalStatus, $custom_invoice_date]);
+            } else {
+                $stmtInsert = $pdo->prepare("INSERT INTO invoices (invoice_number, booking_id, entity_id, type, sub_total, cgst, sgst, igst, total_amount, payment_status, approval_status, invoice_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unpaid', ?, ?)");
+                $stmtInsert->execute([$invNo, $booking_id, $entityId, $invoice_type, $bookingData['total_amount'], $cgst, $sgst, $igst, $invTotal, $approvalStatus, $custom_invoice_date]);
+            }
             
             $invoiceId = $pdo->lastInsertId();
+            if ($isQuotation) syncBookingInvoiceFinancials($pdo, $booking_id); // booking totals without GST
             
             if (!$isAdmin) {
                 $userId = $_SESSION['user_id'] ?? 0;
@@ -164,8 +189,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $custom_invoice_number = clean($_POST['custom_invoice_number'] ?? '');
                 $custom_invoice_date = clean($_POST['custom_invoice_date'] ?? date('Y-m-d'));
                 
-                if (!empty($custom_invoice_number) && $invoice_type === 'tax') {
+                $kindChanged = $invoice_type === 'tax' && ((int)$existing['is_quotation'] === 1) !== $isQuotation;
+                if ($kindChanged && empty($custom_invoice_number)) {
+                    echo json_encode(['success' => false, 'message' => 'Enter the ' . ($isQuotation ? 'quotation' : 'tax invoice') . ' number for the new bill type.']);
+                    exit;
+                }
+                if (!empty($custom_invoice_number) && billNumberTaken($pdo, $custom_invoice_number, $existing['id'])) {
+                    echo json_encode(['success' => false, 'message' => "Number $custom_invoice_number is already used by another bill."]);
+                    exit;
+                }
+                if (!empty($custom_invoice_number) && $isQuotation) {
+                    syncQuotationSequence($pdo, $custom_invoice_number, $entityId);
+                } elseif (!empty($custom_invoice_number) && $invoice_type === 'tax') {
                     syncSequenceNextValue($pdo, 'invoice', $custom_invoice_number, $entityId);
+                }
+                if ($invoice_type === 'tax' && quotationColumnReady($pdo)) {
+                    // Set the kind first so syncBookingInvoiceFinancials below computes GST (or none) for it
+                    $pdo->prepare("UPDATE invoices SET is_quotation = ? WHERE id = ?")->execute([$isQuotation ? 1 : 0, $existing['id']]);
                 }
                 
                 // Fetch booking totals to update the invoice
@@ -185,6 +225,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $sgst = $tax_amount / 2;
                 } else {
                     $igst = $tax_amount;
+                }
+                if ($isQuotation) { // non-GST: base amount only
+                    $cgst = $sgst = $igst = 0;
+                    $bookingData['grand_total'] = $bookingData['total_amount'];
                 }
                 
                 // Update existing invoice
@@ -218,7 +262,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             syncBookingInvoiceFinancials($pdo, $booking_id);
         }
         
-        echo json_encode(['success' => true, 'approval_status' => $approvalStatus, 'is_admin' => $isAdmin]);
+        echo json_encode(['success' => true, 'approval_status' => $approvalStatus, 'is_admin' => $isAdmin, 'bill_kind' => $isQuotation ? 'quotation' : 'tax']);
     } else {
         echo json_encode(['success' => false, 'message' => 'Database Update Failed']);
     }

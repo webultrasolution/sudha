@@ -139,8 +139,11 @@ $totalInvoicesQuery->execute($params);
 $totalInvoices = $totalInvoicesQuery->fetchColumn();
 $totalPages = ceil($totalInvoices / $limit);
 
+$hasIsQuotation = (bool)$pdo->query("SHOW COLUMNS FROM invoices LIKE 'is_quotation'")->fetch();
+$isQtnSelect = $hasIsQuotation ? "i.is_quotation," : "0 as is_quotation,";
+
 $invoices = $pdo->prepare("
-    SELECT i.*, b.id as booking_id, b.booking_number, b.campaign_name, b.brand_name, b.customer_po_file, c.name as client_name, e.name as entity_name,
+    SELECT i.*, $isQtnSelect b.id as booking_id, b.booking_number, b.campaign_name, b.brand_name, b.customer_po_file, c.name as client_name, e.name as entity_name,
            b.start_date, b.end_date,
            (SELECT COALESCE(SUM(p.amount), 0) FROM payments p WHERE p.invoice_id = i.id AND p.approval_status = 'approved') as paid_amount
     FROM invoices i
@@ -272,6 +275,8 @@ $clients = $pdo->query("SELECT id, name FROM partners WHERE type = 'client' ORDE
                             <?php echo $i['invoice_number']; ?>
                             <?php if (($i['type'] ?? '') === 'ro'): ?>
                                 <span style="background: #e2e8f0; color: #475569; padding: 0.1rem 0.3rem; border-radius: 4px; font-size: 0.6rem; font-weight: 800; margin-left: 0.25rem;">RO</span>
+                            <?php elseif (!empty($i['is_quotation'])): ?>
+                                <span style="background: #f3e8ff; color: #7e22ce; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.6rem; font-weight: 800; margin-left: 0.25rem;">Quotation</span>
                             <?php endif; ?>
                         </div>
                         <div style="font-size: 0.7rem; color: #94a3b8; font-weight: 600;"><?php echo date('d M Y', strtotime($i['created_at'] ?? date('Y-m-d'))); ?></div>

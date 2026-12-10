@@ -51,7 +51,8 @@ function calculateGST($subtotal, $isInterState = false) {
  * @param int    $userId     The user making the change
  */
 function revertToPendingOnEdit($pdo, $table, $entityId, $entityType, $entityRef, $userId) {
-    if ($table === 'bookings' || $entityType === 'booking') {
+    // Bookings and proposals never need re-approval after an edit (client decision 2026-10-23: proposals need no approval for any user)
+    if (in_array($table, ['bookings', 'proposals'], true) || in_array($entityType, ['booking', 'proposal'], true)) {
         return;
     }
     // Only revert if it was previously approved (not already pending/rejected)
@@ -123,12 +124,22 @@ function syncBookingInvoiceFinancials($pdo, $bookingId) {
     $tax_type = $booking['tax_type'] ?: 'igst';
     $isInterState = (strtolower(trim($booking['client_state'] ?? '')) !== 'west bengal');
 
+    // A booking billed as a non-GST Quotation (invoices.is_quotation = 1) never carries GST
+    $isQuotation = false;
+    try {
+        $stQ = $pdo->prepare("SELECT is_quotation FROM invoices WHERE booking_id = ? AND type = 'tax' LIMIT 1");
+        $stQ->execute([$bookingId]);
+        $isQuotation = (bool)$stQ->fetchColumn();
+    } catch (Exception $e) {
+        $isQuotation = false; // column not added on this server yet
+    }
+
     $taxAmount = 0;
     $cgst = 0;
     $sgst = 0;
     $igst = 0;
 
-    if ($tax_type !== 'none') {
+    if ($tax_type !== 'none' && !$isQuotation) {
         if ($tax_type === 'cgst_sgst' || (!$isInterState && $tax_type !== 'igst')) {
             $taxAmount = $newSubtotal * 0.18;
             $cgst = $taxAmount / 2;
@@ -524,7 +535,9 @@ function getPerms($moduleKey) {
     
     static $all_perms = null;
     if ($all_perms === null) {
-        $stmt = $pdo->prepare("SELECT module_key, can_view, can_add, can_edit, can_delete FROM role_permissions WHERE role = ?");
+        // role_permissions has duplicate rows per (role, module) from repeated saves; ORDER BY id makes the
+        // most recently saved row win (FETCH_UNIQUE keeps the last row per module_key)
+        $stmt = $pdo->prepare("SELECT module_key, can_view, can_add, can_edit, can_delete FROM role_permissions WHERE role = ? ORDER BY id");
         $stmt->execute([$role]);
         $all_perms = $stmt->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
     }
@@ -1232,5 +1245,146 @@ function getFirstAttachmentUrl($rawValue) {
         return $first;
     }
     return BASE_URL . $first;
+}
+
+/**
+ * Find a pre-existing vendor PO that already covers this booking's sites for this vendor.
+ * Bookings normally link to their PO via purchase_orders.campaign_id = booking id, but POs raised
+ * before that system (old "direct" VPO-... POs, or POs whose booking was deleted and re-created)
+ * have no usable link. Such a PO counts if, for EVERY site of this vendor in the booking, it has a
+ * po_item for the same site whose dates cover at least half of the booking item's period.
+ * Ignores rejected POs and POs that belong to another existing booking. Prefers POs that already
+ * have a vendor invoice, then the newest. Returns the PO row (same columns view_booking uses) or null.
+ */
+function findLegacyVendorPo($pdo, $bookingId, $vendorId) {
+    $stmt = $pdo->prepare("
+        SELECT bi.site_id, COALESCE(bi.start_date, b.start_date) AS start_date, COALESCE(bi.end_date, b.end_date) AS end_date
+        FROM booking_items bi
+        JOIN bookings b ON b.id = bi.booking_id
+        JOIN sites s ON s.id = bi.site_id
+        WHERE bi.booking_id = ? AND s.vendor_id = ?
+    ");
+    $stmt->execute([$bookingId, $vendorId]);
+    $bookingItems = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    if (empty($bookingItems)) return null;
+
+    $siteIds = array_values(array_unique(array_map(fn($r) => (int)$r['site_id'], $bookingItems)));
+    $in = implode(',', array_fill(0, count($siteIds), '?'));
+    $stmt = $pdo->prepare("
+        SELECT po.id, po.po_number, po.po_date, po.approval_status, po.vendor_invoice_approval_status,
+               po.total_amount, po.entity_id, po.vendor_invoice_no, po.vendor_invoice_date,
+               pi.site_id, pi.start_date AS pi_start, pi.end_date AS pi_end
+        FROM purchase_orders po
+        JOIN po_items pi ON pi.po_id = po.id
+        LEFT JOIN bookings ob ON ob.id = po.campaign_id
+        WHERE po.vendor_id = ? AND pi.site_id IN ($in)
+          AND COALESCE(po.approval_status, '') <> 'rejected'
+          AND (po.campaign_id IS NULL OR ob.id IS NULL)
+    ");
+    $stmt->execute(array_merge([$vendorId], $siteIds));
+
+    $pos = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $pos[$r['id']]['row'] = $r;
+        $pos[$r['id']]['items'][] = $r;
+    }
+
+    $days = fn($a, $b) => (int)floor((strtotime($b) - strtotime($a)) / 86400) + 1;
+    $best = null;
+    foreach ($pos as $po) {
+        $coversAll = true;
+        foreach ($bookingItems as $bi) {
+            if (empty($bi['start_date']) || empty($bi['end_date'])) { $coversAll = false; break; }
+            $need = max(1, $days($bi['start_date'], $bi['end_date']));
+            $covered = false;
+            foreach ($po['items'] as $pi) {
+                if ((int)$pi['site_id'] !== (int)$bi['site_id'] || empty($pi['pi_start']) || empty($pi['pi_end'])) continue;
+                $overlap = $days(max($bi['start_date'], $pi['pi_start']), min($bi['end_date'], $pi['pi_end']));
+                if ($overlap * 2 >= $need) { $covered = true; break; }
+            }
+            if (!$covered) { $coversAll = false; break; }
+        }
+        if (!$coversAll) continue;
+
+        $row = $po['row'];
+        $rank = [trim((string)$row['vendor_invoice_no']) !== '' ? 1 : 0, (int)$row['id']];
+        if ($best === null || $rank > $best['rank']) $best = ['rank' => $rank, 'row' => $row];
+    }
+    if ($best === null) return null;
+
+    $row = $best['row'];
+    unset($row['site_id'], $row['pi_start'], $row['pi_end']);
+    return $row;
+}
+
+// ---------------------------------------------------------------------------------------------
+// PO cost lock: once the vendor's tax invoice against a PO is approved, purchase cost is locked
+// for normal users. Admins may still change it with a written reason, recorded in po_audit_logs.
+// ---------------------------------------------------------------------------------------------
+
+/** The vendor PO covering this booking for this vendor: linked by campaign_id, else an older matching PO. */
+function findVendorPoForBooking($pdo, $bookingId, $vendorId) {
+    $stmt = $pdo->prepare("SELECT id, po_number, po_date, approval_status, vendor_invoice_approval_status, total_amount, entity_id,
+                                  vendor_invoice_no, vendor_invoice_date
+                           FROM purchase_orders WHERE campaign_id = ? AND vendor_id = ? LIMIT 1");
+    $stmt->execute([$bookingId, $vendorId]);
+    $po = $stmt->fetch(PDO::FETCH_ASSOC);
+    return $po ?: (findLegacyVendorPo($pdo, $bookingId, $vendorId) ?: null);
+}
+
+/** Locked once the vendor tax invoice is approved by admin (a rejected invoice unlocks it again). */
+function isPoCostLocked($po) {
+    return $po && strtolower((string)($po['vendor_invoice_approval_status'] ?? '')) === 'approved';
+}
+
+function poAuditReady($pdo) {
+    static $ready = null;
+    if ($ready === null) $ready = (bool)$pdo->query("SHOW TABLES LIKE 'po_audit_logs'")->fetchColumn();
+    return $ready;
+}
+
+function logPoAudit($pdo, $poId, $bookingId, $itemId, $field, $old, $new, $reason, $invoiceNo = null) {
+    if (session_status() === PHP_SESSION_NONE) session_start();
+    $pdo->prepare("INSERT INTO po_audit_logs (po_id, booking_id, booking_item_id, field, old_value, new_value, reason, vendor_invoice_no, changed_by)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        ->execute([$poId ?: null, $bookingId ?: null, $itemId ?: null, $field, (string)$old, (string)$new,
+                   $reason, $invoiceNo, $_SESSION['user_id'] ?? null]);
+    logActivity('cost_override', 'purchase_order', $poId ?: null, "$field: $old → $new. Reason: $reason");
+}
+
+/**
+ * Gatekeeper for any change to purchase cost that a locked PO covers.
+ * Returns ['allowed' => bool, 'code' => http status, 'message' => string, 'reason' => string|null, 'audit' => bool].
+ * Not locked → allowed, no audit. Locked + normal user → 403. Locked + admin → needs a reason (min 5 chars)
+ * and the audit table; then allowed and the caller must call logPoAudit().
+ */
+function poCostLockGuard($pdo, $po, $reason) {
+    if (!isPoCostLocked($po)) return ['allowed' => true, 'code' => 200, 'message' => '', 'reason' => null, 'audit' => false];
+    if (session_status() === PHP_SESSION_NONE) session_start();
+    $inv = trim((string)($po['vendor_invoice_no'] ?? ''));
+    if (($_SESSION['user_role'] ?? '') !== 'admin') {
+        return ['allowed' => false, 'code' => 403, 'reason' => null, 'audit' => false,
+                'message' => 'Purchase Cost cannot be modified once Vendor Tax Invoice' . ($inv !== '' ? " ($inv)" : '') . ' has been approved.'];
+    }
+    $reason = trim(strip_tags((string)$reason));
+    if (mb_strlen($reason) < 5) {
+        return ['allowed' => false, 'code' => 422, 'reason' => null, 'audit' => false, 'reason_required' => true,
+                'message' => 'Vendor Tax Invoice' . ($inv !== '' ? " $inv" : '') . ' is approved. Enter a reason for this change (at least 5 characters).'];
+    }
+    if (!poAuditReady($pdo)) {
+        return ['allowed' => false, 'code' => 503, 'reason' => null, 'audit' => false,
+                'message' => 'Audit log table missing — run config/po_audit_schema.sql before changing a locked PO.'];
+    }
+    return ['allowed' => true, 'code' => 200, 'message' => '', 'reason' => mb_substr($reason, 0, 1000), 'audit' => true];
+}
+
+/** Small "Inv: X | 24-Oct-2026" line shown under a PO number once the vendor invoice is approved. */
+function vendorInvoiceSubtext($po, $linkBase = '') {
+    if (!isPoCostLocked($po) || trim((string)($po['vendor_invoice_no'] ?? '')) === '') return '';
+    $date = !empty($po['vendor_invoice_date']) && $po['vendor_invoice_date'] !== '0000-00-00' ? date('d-M-Y', strtotime($po['vendor_invoice_date'])) : '';
+    $text = '<i class="fas fa-file-invoice"></i> Inv: ' . htmlspecialchars($po['vendor_invoice_no']) . ($date ? ' | ' . $date : '');
+    $href = $linkBase . 'modules/financials/po_view.php?id=' . (int)($po['id'] ?? $po['po_id'] ?? 0);
+    return '<a href="' . htmlspecialchars($href) . '" target="_blank" title="Vendor tax invoice approved — open PO &amp; invoice"'
+         . ' style="display:block; margin-top:3px; font-size:0.65rem; font-weight:700; color:#166534; text-decoration:none; white-space:nowrap;">' . $text . '</a>';
 }
 ?>

@@ -483,6 +483,7 @@ $pendingFlexMounting = count($flexEntries) + count($flexPayments);
                         if ($invType === 'proforma') echo '<span style="background: #f1f5f9; color: #475569; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.7rem; font-weight: 800;">DRAFT</span>';
                         elseif ($invType === 'estimate') echo '<span style="background: #e0f2fe; color: #0284c7; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.7rem; font-weight: 800;">ESTIMATE</span>';
                         elseif ($invType === 'ro') echo '<span style="background: #e2e8f0; color: #475569; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.7rem; font-weight: 800;">RO</span>';
+                        elseif (!empty($inv['is_quotation'])) echo '<span style="background: #f3e8ff; color: #7e22ce; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.7rem; font-weight: 800;">QUOTATION</span>';
                         else echo '<span style="background: #ecfdf5; color: #059669; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.7rem; font-weight: 800;">TAX</span>';
                         ?>
                     </td>

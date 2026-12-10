@@ -69,6 +69,8 @@ $activeEntityId = $_SESSION['active_entity_id'] ?? null;
 if ($pType == 'client') {
 
     // 2. Fetch Invoices
+    $hasIsQuotation = (bool)$pdo->query("SHOW COLUMNS FROM invoices LIKE 'is_quotation'")->fetch();
+    $isQtnSel = $hasIsQuotation ? 'i.is_quotation' : '0 as is_quotation';
     $stmtInv = $pdo->prepare("
           SELECT i.id, CONVERT('invoice' USING utf8mb4) COLLATE utf8mb4_unicode_ci as type, COALESCE(i.invoice_date, DATE(i.created_at)) as date, CONVERT(i.invoice_number USING utf8mb4) COLLATE utf8mb4_unicode_ci as ref,
                  CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci as remark,
@@ -81,7 +83,8 @@ if ($pType == 'client') {
                  b.start_date, b.end_date,
                  CONVERT(b.customer_po_file USING utf8mb4) COLLATE utf8mb4_unicode_ci as customer_po_file,
                  i.booking_id as booking_id,
-                 CONVERT('rental_tax' USING utf8mb4) COLLATE utf8mb4_unicode_ci as sub_type
+                 CONVERT('rental_tax' USING utf8mb4) COLLATE utf8mb4_unicode_ci as sub_type,
+                 $isQtnSel
           FROM invoices i
           JOIN bookings b ON i.booking_id = b.id
           WHERE b.client_id = ? AND i.approval_status = 'approved'" . ($activeEntityId ? " AND i.entity_id = ?" : "") . "
@@ -103,7 +106,8 @@ if ($pType == 'client') {
                  MIN(b.start_date) as start_date, MIN(b.end_date) as end_date,
                  CONVERT(MAX(r.attachments) USING utf8mb4) COLLATE utf8mb4_unicode_ci as customer_po_file,
                  0 as booking_id,
-                 CONVERT('printing' USING utf8mb4) COLLATE utf8mb4_unicode_ci as sub_type
+                 CONVERT('printing' USING utf8mb4) COLLATE utf8mb4_unicode_ci as sub_type,
+                 0 as is_quotation
           FROM client_printing_rates r
           LEFT JOIN sites s ON r.site_id = s.id
           LEFT JOIN bookings b ON r.booking_id = b.id
@@ -127,7 +131,8 @@ if ($pType == 'client') {
                  MIN(b.start_date) as start_date, MIN(b.end_date) as end_date,
                  CONVERT(MAX(m.attachments) USING utf8mb4) COLLATE utf8mb4_unicode_ci as customer_po_file,
                  0 as booking_id,
-                 CONVERT('mounting' USING utf8mb4) COLLATE utf8mb4_unicode_ci as sub_type
+                 CONVERT('mounting' USING utf8mb4) COLLATE utf8mb4_unicode_ci as sub_type,
+                 0 as is_quotation
           FROM client_mounting_rates m
           LEFT JOIN sites s ON m.site_id = s.id
           LEFT JOIN bookings b ON m.booking_id = b.id
@@ -710,7 +715,11 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
                     <?php if ($item['type'] === 'booking'): ?>
                         <span style="background: #eff6ff; color: #1e40af; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.62rem; font-weight: 800; text-transform: uppercase;">PROPOSAL</span>
                     <?php elseif ($item['type'] === 'invoice'): ?>
-                        <span style="background: #fff7ed; color: #9a3412; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.62rem; font-weight: 800; text-transform: uppercase;">INVOICE</span>
+                        <?php if (!empty($item['is_quotation'])): ?>
+                            <span style="background: #f3e8ff; color: #7e22ce; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.62rem; font-weight: 800; text-transform: uppercase;">QUOTATION</span>
+                        <?php else: ?>
+                            <span style="background: #fff7ed; color: #9a3412; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.62rem; font-weight: 800; text-transform: uppercase;">INVOICE</span>
+                        <?php endif; ?>
                     <?php elseif ($item['type'] === 'po'): ?>
                         <span style="background: #fff7ed; color: #9a3412; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.62rem; font-weight: 800; text-transform: uppercase;">VENDOR BILL</span>
                     <?php else: ?>

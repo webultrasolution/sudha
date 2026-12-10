@@ -282,7 +282,9 @@ $taxTypeBadgeColor = $isWestBengal ? '#1d4ed8' : '#b45309';
 
         <?php
         // Check if invoice already exists
-        $stmtInv = $pdo->prepare("SELECT id, invoice_number, invoice_date, created_at, approval_status FROM invoices WHERE booking_id = ? AND type = 'tax' LIMIT 1");
+        $hasIsQuotation = (bool)$pdo->query("SHOW COLUMNS FROM invoices LIKE 'is_quotation'")->fetch();
+        $isQtnCol = $hasIsQuotation ? 'is_quotation' : '0 AS is_quotation';
+        $stmtInv = $pdo->prepare("SELECT id, invoice_number, invoice_date, created_at, approval_status, $isQtnCol FROM invoices WHERE booking_id = ? AND type = 'tax' LIMIT 1");
         $stmtInv->execute([$id]);
         $existingInvoice = $stmtInv->fetch();
 
@@ -290,7 +292,7 @@ $taxTypeBadgeColor = $isWestBengal ? '#1d4ed8' : '#b45309';
             <?php if (($existingInvoice['approval_status'] ?? '') === 'approved' || $isAdmin): ?>
                 <a href="generate_invoice.php?booking_id=<?php echo $id; ?>" target="_blank" class="btn"
                     style="background: #10b981; color: white; padding: 0.75rem 1.5rem; border-radius: 10px; font-weight: 800; border: none; cursor: pointer; display: flex; align-items: center; gap: 0.5rem; text-decoration: none;">
-                    <i class="fas fa-eye"></i> View Tax Invoice
+                    <i class="fas fa-eye"></i> <?php echo !empty($existingInvoice['is_quotation']) ? 'View Quotation' : 'View Tax Invoice'; ?>
                 </a>
             <?php elseif (($existingInvoice['approval_status'] ?? '') === 'rejected'): ?>
                 <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px;">
@@ -441,7 +443,7 @@ $taxTypeBadgeColor = $isWestBengal ? '#1d4ed8' : '#b45309';
 <?php
 // Group sites by vendor for PO generation and procurement tracking
 $vendorSummaryList = [];
-$stmtCheckPO = $pdo->prepare("SELECT id, po_number, po_date, approval_status, vendor_invoice_approval_status, total_amount, entity_id FROM purchase_orders WHERE campaign_id = ? AND vendor_id = ?");
+$stmtCheckPO = $pdo->prepare("SELECT id, po_number, po_date, approval_status, vendor_invoice_approval_status, total_amount, entity_id, vendor_invoice_no, vendor_invoice_date FROM purchase_orders WHERE campaign_id = ? AND vendor_id = ?");
 
 foreach ($items as $item) {
     if ($item['owner_type'] === 'TA' && !empty($item['vendor_id'])) {
@@ -453,6 +455,10 @@ foreach ($items as $item) {
         if (!isset($vendorSummaryList[$vId])) {
             $stmtCheckPO->execute([$b['id'], $vId]);
             $poRow = $stmtCheckPO->fetch();
+            if (!$poRow) {
+                // Bookings from before PO linking: reuse the old PO that already covers these sites
+                $poRow = findLegacyVendorPo($pdo, $b['id'], $vId) ?: false;
+            }
 
             $vendorSummaryList[$vId] = [
                 'id' => $vId,
@@ -468,6 +474,10 @@ foreach ($items as $item) {
                 'po_date' => $poRow ? $poRow['po_date'] : '',
                 'approval_status' => $poRow ? $poRow['approval_status'] : null,
                 'vendor_invoice_approval_status' => $poRow ? $poRow['vendor_invoice_approval_status'] : null,
+                'vendor_invoice_no' => $poRow ? ($poRow['vendor_invoice_no'] ?? '') : '',
+                'vendor_invoice_date' => $poRow ? ($poRow['vendor_invoice_date'] ?? '') : '',
+                // Vendor tax invoice approved → purchase cost locked for normal users
+                'invoice_locked' => $poRow ? isPoCostLocked($poRow) : false,
                 'po_total' => $poRow ? (float)$poRow['total_amount'] : 0,
             ];
         }
@@ -529,6 +539,7 @@ foreach ($items as $item) {
                             <span style="background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; font-size: 0.65rem; font-weight: 800; padding: 3px 8px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;">
                                 <i class="fas fa-check-circle"></i> <?php echo (stripos($vSum['po_number'] ?? '', 'PO') === 0 ? '' : 'PO: ') . htmlspecialchars($vSum['po_number'] ?? ''); ?>
                             </span>
+                            <?php echo vendorInvoiceSubtext($vSum, BASE_URL); ?>
                         <?php elseif ($isPending): ?>
                             <span style="background: #fef3c7; color: #92400e; border: 1px solid #fde68a; font-size: 0.65rem; font-weight: 800; padding: 3px 8px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;">
                                 <i class="fas fa-clock"></i> Pending Approval
@@ -582,11 +593,16 @@ foreach ($items as $item) {
                                 style="background: #22c55e; color: white; padding: 6px 12px; border-radius: 8px; border: none; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; font-size: 0.75rem; font-weight: 800;">
                                 <i class="fab fa-whatsapp"></i> WhatsApp
                             </button>
-                            <?php if ($hasRental): ?>
-                                <button onclick="saveAndGeneratePO(<?php echo $b['id']; ?>, <?php echo $vSum['id']; ?>)"
-                                    title="Sync / Update PO Rates"
+                            <?php if ($hasRental && $vSum['invoice_locked'] && !$isAdmin): ?>
+                                <span title="Cost is locked as Vendor Tax Invoice is already approved."
+                                    style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; padding: 6px 10px; border-radius: 8px; font-size: 0.7rem; font-weight: 800; display: inline-flex; align-items: center; gap: 5px;">
+                                    <i class="fas fa-lock"></i> Cost Locked
+                                </span>
+                            <?php elseif ($hasRental): ?>
+                                <button onclick="saveAndGeneratePO(<?php echo $b['id']; ?>, <?php echo $vSum['id']; ?>, <?php echo $vSum['invoice_locked'] ? 'true' : 'false'; ?>)"
+                                    title="<?php echo $vSum['invoice_locked'] ? 'Vendor invoice approved — admin change needs a reason' : 'Sync / Update PO Rates'; ?>"
                                     style="background: #f59e0b; color: white; width: 32px; height: 32px; border-radius: 8px; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.8rem;">
-                                    <i class="fas fa-sync-alt"></i>
+                                    <i class="fas <?php echo $vSum['invoice_locked'] ? 'fa-unlock' : 'fa-sync-alt'; ?>"></i>
                                 </button>
                             <?php endif; ?>
                         <?php endif; ?>
@@ -652,6 +668,8 @@ foreach ($items as $item) {
                 $poNumber = $poData ? $poData['po_number'] : '';
                 $poLocked = !empty($existingPoId);
                 $poApprovalStatus = $poData ? $poData['approval_status'] : '';
+                // Vendor tax invoice approved: cost is read-only for normal users, admin needs a reason
+                $invoiceCostLocked = $poData ? !empty($poData['invoice_locked']) : false;
                 $hasPrint = floatval($item['client_print_rate'] ?? 0) > 0;
                 $hasMount = floatval($item['client_mount_rate'] ?? 0) > 0;
                 $hasRental = floatval($item['amount'] ?? 0) > 0 || (!$hasPrint && !$hasMount);
@@ -714,6 +732,7 @@ foreach ($items as $item) {
                                                             style="background: #10b981; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.65rem; font-weight: 800; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">
                                                             <i class="fas fa-file-invoice"></i> <?php echo htmlspecialchars($poNumber ?: 'PO'); ?>
                                                         </a>
+                                                        <?php echo $invoiceCostLocked ? '<span style="display:inline-flex; flex-direction:column;">' . vendorInvoiceSubtext($poData, BASE_URL) . '</span>' : ''; ?>
                                                         <?php if (canEdit('bookings')): ?>
                                                             <button onclick="sendPoEmail(<?php echo $existingPoId; ?>, '<?php echo addslashes($poNumber); ?>', '<?php echo number_format($poData['po_total'] > 0 ? $poData['po_total'] : $item['purchase_amount'], 2); ?>', '<?php echo $poData['po_date'] ?? ''; ?>', '<?php echo $item['start_date'] ?? $b['start_date']; ?>', '<?php echo $item['end_date'] ?? $b['end_date']; ?>', '<?php echo addslashes($item['vendor_email'] ?? ''); ?>', '<?php echo addslashes($item['vendor_name'] ?? ''); ?>')"
                                                                 title="Send PO via SMTP Email"
@@ -725,11 +744,13 @@ foreach ($items as $item) {
                                                                 style="background: #22c55e; color: white; width: 22px; height: 22px; border-radius: 4px; border: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 0.65rem;">
                                                                 <i class="fab fa-whatsapp"></i>
                                                             </button>
-                                                            <button onclick="saveAndGeneratePO(<?php echo $b['id']; ?>, <?php echo $item['vendor_id']; ?>)"
-                                                                title="Update / Sync PO Details"
+                                                            <?php if (!$invoiceCostLocked || $isAdmin): ?>
+                                                            <button onclick="saveAndGeneratePO(<?php echo $b['id']; ?>, <?php echo $item['vendor_id']; ?>, <?php echo $invoiceCostLocked ? 'true' : 'false'; ?>)"
+                                                                title="<?php echo $invoiceCostLocked ? 'Vendor invoice approved — admin change needs a reason' : 'Update / Sync PO Details'; ?>"
                                                                 style="background: #f59e0b; color: white; width: 22px; height: 22px; border-radius: 4px; border: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 0.65rem;">
-                                                                <i class="fas fa-sync-alt"></i>
+                                                                <i class="fas <?php echo $invoiceCostLocked ? 'fa-unlock' : 'fa-sync-alt'; ?>"></i>
                                                             </button>
+                                                            <?php endif; ?>
                                                         <?php endif; ?>
                                                     <?php else: ?>
                                                         <span title="PO Pending Admin Approval"
@@ -792,18 +813,21 @@ foreach ($items as $item) {
                                         <span
                                             style="font-size: 0.65rem; font-weight: 800; color: #94a3b8; text-transform: uppercase; display: block; margin-bottom: 2px;">Purchase
                                             Cost</span>
-                                        <?php if (($isLocked && !$isAdmin) || !canEdit('bookings')): ?>
-                                            <!-- Locked after Final Invoice or without edit permission -->
-                                            <div style="display: inline-flex; align-items: center; gap: 0.4rem; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 8px;"
-                                                title="Locked">
+                                        <?php if (($isLocked && !$isAdmin) || ($invoiceCostLocked && !$isAdmin) || !canEdit('bookings')): ?>
+                                            <!-- Locked after Final Invoice, after the vendor tax invoice is approved, or without edit permission -->
+                                            <div style="display: inline-flex; align-items: center; gap: 0.4rem; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 8px; cursor: not-allowed;"
+                                                title="<?php echo $invoiceCostLocked ? 'Cost is locked as Vendor Tax Invoice is already approved.' : 'Locked'; ?>">
                                                 <i class="fas fa-lock" style="font-size: 0.6rem; color: #94a3b8;"></i>
                                                 <span
                                                     style="font-weight: 800; color: #334155; font-size: 0.9rem;"><?php echo number_format(floatval($item['purchase_amount']), 2); ?></span>
                                             </div>
                                         <?php else: ?>
-                                            <!-- Always editable before invoice -->
+                                            <!-- Editable before invoice; after vendor invoice approval only admin, with a reason -->
+                                            <?php if ($invoiceCostLocked): ?><i class="fas fa-unlock" title="Vendor Tax Invoice approved — changing this needs a reason and is logged" style="font-size: 0.65rem; color: #b45309; margin-right: 3px;"></i><?php endif; ?>
                                             <input type="number" step="0.01" value="<?php echo floatval($item['purchase_amount'] ?? 0); ?>"
-                                                onchange="updatePurchaseCost(<?php echo $item['id']; ?>, this.value)"
+                                                data-original="<?php echo floatval($item['purchase_amount'] ?? 0); ?>"
+                                                <?php if ($invoiceCostLocked): ?>title="Vendor Tax Invoice approved — changing this needs a reason and is logged"<?php endif; ?>
+                                                onchange="updatePurchaseCost(<?php echo $item['id']; ?>, this.value, <?php echo $invoiceCostLocked ? 'true' : 'false'; ?>, this)"
                                                 style="width: 100px; font-weight: 700; color: #475569; font-size: 0.9rem; border: 1px solid #e2e8f0; border-radius: 4px; padding: 2px 5px; outline: none;"
                                                 onfocus="this.style.borderColor='var(--primary)'" onblur="this.style.borderColor='#e2e8f0'">
                                         <?php endif; ?>
@@ -822,7 +846,9 @@ foreach ($items as $item) {
                                         </div>
                                     </div>
                                 <?php else: ?>
-                                    <?php if (canEdit('bookings')): ?>
+                                    <?php if ($invoiceCostLocked && !$isAdmin): ?>
+                                        <span title="Cost is locked as Vendor Tax Invoice is already approved." style="color: #94a3b8; font-size: 0.75rem; font-weight: 600;"><i class="fas fa-lock"></i> Cost Locked</span>
+                                    <?php elseif (canEdit('bookings')): ?>
                                         <button onclick="promptSetCost(<?php echo $item['id']; ?>)"
                                             style="background: #f1f5f9; border: 1px dashed #cbd5e1; color: #64748b; padding: 0.5rem; border-radius: 8px; font-size: 0.7rem; font-weight: 700; cursor: pointer; width: 100%; display: flex; align-items: center; justify-content: center; gap: 0.4rem;">
                                             <i class="fas fa-plus-circle"></i> SET PURCHASE COST
@@ -1383,10 +1409,30 @@ foreach ($items as $item) {
         }, 1500);
     }
 
-    function updatePurchaseCost(itemId, cost) {
+    // Admin override of a cost locked by an approved vendor tax invoice: a written reason is required and logged
+    function askChangeReason(title) {
+        return Swal.fire({
+            title: title || 'Vendor Tax Invoice is approved',
+            html: '<div style="font-size:0.85rem;color:#64748b;">This cost is locked because the vendor\'s tax invoice is already approved. Your change and reason will be saved in the audit log.</div>',
+            input: 'textarea',
+            inputPlaceholder: 'Reason for change (e.g. vendor issued credit note CN-12 for revised rate)',
+            showCancelButton: true,
+            confirmButtonColor: '#0d9488',
+            confirmButtonText: 'Save with reason',
+            inputValidator: v => (!v || v.trim().length < 5) ? 'Please write a reason (at least 5 characters)' : undefined
+        }).then(r => r.isConfirmed ? r.value.trim() : null);
+    }
+
+    function updatePurchaseCost(itemId, cost, locked = false, inputEl = null, reason = null) {
+        const restore = () => { if (inputEl && inputEl.dataset.original !== undefined) inputEl.value = inputEl.dataset.original; };
+        if (locked && reason === null) {
+            askChangeReason().then(r => r ? updatePurchaseCost(itemId, cost, locked, inputEl, r) : restore());
+            return;
+        }
         const formData = new FormData();
         formData.append('item_id', itemId);
         formData.append('purchase_cost', cost);
+        if (reason) formData.append('reason', reason);
 
         fetch('../../ajax/update_purchase_cost.php', {
             method: 'POST',
@@ -1406,8 +1452,11 @@ foreach ($items as $item) {
                         icon: 'success',
                         title: 'Purchase cost updated'
                     }).then(() => location.reload());
+                } else if (res.reason_required && !reason) {
+                    askChangeReason().then(r => r ? updatePurchaseCost(itemId, cost, true, inputEl, r) : restore());
                 } else {
-                    Swal.fire('Error', res.message || 'Failed to update cost', 'error');
+                    restore();
+                    Swal.fire(/cannot be modified/i.test(res.message || '') ? 'Cost Locked' : 'Error', res.message || 'Failed to update cost', 'error');
                 }
             })
             .catch(error => {
@@ -1739,7 +1788,11 @@ foreach ($items as $item) {
     }
 
 
-    function saveAndGeneratePO(booking_id, vendor_id) {
+    function saveAndGeneratePO(booking_id, vendor_id, locked = false, reason = null) {
+        if (locked && reason === null) {
+            askChangeReason('Re-sync a PO with an approved vendor invoice?').then(r => { if (r) saveAndGeneratePO(booking_id, vendor_id, locked, r); });
+            return;
+        }
         Swal.fire({
             title: 'Select Company / Entity for PO',
             text: "Please select the company under which you want to generate this Purchase Order:",
@@ -1764,10 +1817,14 @@ foreach ($items as $item) {
                 fetch('../../ajax/save_booking_po.php', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ booking_id: booking_id, vendor_id: vendor_id, entity_id: selectedEntityId })
+                    body: JSON.stringify({ booking_id: booking_id, vendor_id: vendor_id, entity_id: selectedEntityId, reason: reason || '' })
                 })
                     .then(response => response.json())
                     .then(data => {
+                        if (!data.success && data.reason_required && !reason) {
+                            askChangeReason('Re-sync a PO with an approved vendor invoice?').then(r => { if (r) saveAndGeneratePO(booking_id, vendor_id, true, r); });
+                            return;
+                        }
                         if (data.success) {
                             if (data.approval_status === 'pending_approval') {
                                 Swal.fire('Approval Sent!', data.message, 'success').then(() => {
@@ -2650,7 +2707,8 @@ async function generatePoPdfBase64(poId) {
 
 // Send Single PO via Email (SMTP)
 async function sendPoEmail(poId, poNumber, totalAmt, poDate, poStartDate = '', poEndDate = '', vendorEmail = '', vendorName = 'Vendor') {
-    const defaultSubject = `Purchase Order: ${poNumber} - Sudha Creative`;
+    const companyDisplayName = <?php $vbCo = resolveCompanyDetails($b['entity_id'] ?? null); echo json_encode($vbCo['name'] ?? 'Sudha Creative'); ?>;
+    const defaultSubject = `Purchase Order: ${poNumber} - ${companyDisplayName}`;
     const periodText = (poStartDate && poEndDate) ? `for the period from **${poStartDate} to ${poEndDate}** ` : '';
     const defaultTemplateText = `Dear Sir/Madam,
 
@@ -2661,7 +2719,8 @@ Please find the official Purchase Order PDF attached for your reference and reco
 Thank you.
 
 Regards,
-Sudha Creative`;
+
+${companyDisplayName}`;
 
     const { value: formValues } = await Swal.fire({
         title: '<div style="display:flex;align-items:center;justify-content:center;gap:0.5rem;color:#ea4335;"><i class="fas fa-paper-plane"></i> Send Purchase Order via Email</div>',
