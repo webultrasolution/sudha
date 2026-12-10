@@ -43,7 +43,7 @@ try {
             header('Content-Disposition: attachment; filename="gst_reconciliation_' . ($from ?: 'all') . '_' . ($to ?: 'all') . '.csv"');
             $o = fopen('php://output', 'w');
             fwrite($o, "\xEF\xBB\xBF");
-            $label = ['matched' => 'Filed (matched)', 'value_mismatch' => 'Filed, value differs', 'probable' => 'Probably filed (check number)', 'not_filed' => 'NOT FILED by vendor', 'no_gstin' => 'Vendor GSTIN missing', 'no_2b' => 'GSTR-2B for this month not uploaded'];
+            $label = ['matched' => 'Filed (matched)', 'value_mismatch' => 'Filed, value differs', 'probable' => 'Probably filed (check number)', 'not_filed' => 'NOT FILED by vendor', 'no_gstin' => 'Vendor GSTIN missing', 'no_gst' => 'No GST charged', 'no_2b' => 'GSTR-2B for this month not uploaded'];
             fputcsv($o, ['Status', 'PO No', 'Vendor', 'Vendor GSTIN', 'Bill No', 'Bill Date', 'Bill Value', 'GST in bill', '2B Doc No', '2B Date', '2B Value', '2B GST', '2B Month', 'Vendor filed on', 'ITC available', 'Value difference']);
             foreach ($rec['bills'] as $b) {
                 $m = $b['match'] ?? [];

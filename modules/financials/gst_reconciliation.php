@@ -49,6 +49,7 @@ include_once __DIR__ . '/../../includes/header.php';
 .gr-pill.not_filed { background: #fee2e2; color: #991b1b; }
 .gr-pill.no_2b { background: #f1f5f9; color: #475569; }
 .gr-pill.no_gstin { background: #ffedd5; color: #9a3412; }
+.gr-pill.no_gst { background: #f1f5f9; color: #64748b; }
 .gr-empty { text-align: center; padding: 2.2rem 1rem; color: #94a3b8; font-size: .85rem; }
 .gr-need-box { border: 1px solid #fde68a; background: #fffbeb; color: #92400e; border-radius: 8px; padding: 8px 10px; font-size: .78rem; margin-top: 8px; display: none; }
 </style>
@@ -124,6 +125,10 @@ include_once __DIR__ . '/../../includes/header.php';
             <div class="lbl">Vendor GSTIN Missing</div>
             <div class="val" id="sNoGstin" style="color:#ea580c">0</div>
         </button>
+        <button type="button" class="gr-stat" data-status="no_gst" onclick="filterByCard('no_gst')">
+            <div class="lbl">No GST Charged</div>
+            <div class="val" id="sNoGst" style="color:#64748b">0</div>
+        </button>
         <button type="button" class="gr-stat" data-status="not_in_books" onclick="filterByCard('not_in_books')">
             <div class="lbl">In 2B, Not in Books</div>
             <div class="val" id="sNotInBooks" style="color:#0f766e">0</div>
@@ -146,6 +151,7 @@ include_once __DIR__ . '/../../includes/header.php';
                 <option value="not_filed">Not filed by vendor</option>
                 <option value="no_2b">Upload 2B of this month</option>
                 <option value="no_gstin">Vendor GSTIN missing</option>
+                <option value="no_gst">No GST charged</option>
             </select>
             <input type="text" id="bSearch" placeholder="Search vendor, bill no, PO…" oninput="renderBills()" style="padding:.4rem .65rem;border:1px solid #cbd5e1;border-radius:8px;font-size:.8rem;background:#fff;min-width:210px;">
         </div>
@@ -233,7 +239,8 @@ const statusLabel = st => ({
     probable: 'Probably filed – check number',
     not_filed: 'Not filed by vendor',
     no_2b: 'Upload 2B of this month',
-    no_gstin: 'Vendor GSTIN missing'
+    no_gstin: 'Vendor GSTIN missing',
+    no_gst: 'No GST charged'
 }[st] || st);
 const howLabel = how => ({
     number: 'Exact invoice number',
@@ -421,6 +428,7 @@ function renderSummary() {
     sProbable.textContent = +s.probable || 0;
     sNo2b.textContent = +s.no_2b || 0;
     sNoGstin.textContent = +s.no_gstin || 0;
+    sNoGst.textContent = +s.no_gst || 0;
     sNotInBooks.textContent = +s.not_in_books || 0;
 
     cntBills.textContent = (REPORT.bills || []).length;

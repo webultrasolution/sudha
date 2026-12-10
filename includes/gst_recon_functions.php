@@ -8,7 +8,8 @@
  *   value_mismatch - found in 2B but the invoice value differs
  *   probable       - same vendor GSTIN, invoice number written differently but same number / same value and date
  *   not_filed      - not in any uploaded 2B: vendor has not filed it yet (or filed it under another GSTIN) -> follow up
- *   no_gstin       - vendor has no GSTIN saved, cannot be checked
+ *   no_gstin       - vendor has no GSTIN saved but the bill has GST, cannot be checked
+ *   no_gst         - no GST charged on the bill (unregistered vendor / exempt): no ITC involved, nothing to follow up
  *   no_2b          - the GSTR-2B of the bill's month is not uploaded yet for that company: upload it first
  * and 2B lines that match no bill are listed as not_in_books (a bill we have not entered).
  * A vendor filing late shows in a later month's 2B, so bills are matched against every uploaded month.
@@ -315,7 +316,7 @@ function gstReconcile(PDO $pdo, ?string $from, ?string $to, ?int $entityId = nul
     $have = [];
     foreach ($pdo->query("SELECT our_gstin, CONCAT(SUBSTRING(return_period, 3, 4), SUBSTRING(return_period, 1, 2)) FROM gst_2b_imports")->fetchAll(PDO::FETCH_NUM) as [$g, $ym]) $have[$g][$ym] = true;
     $used = [];
-    $sum = ['bills' => 0, 'matched' => 0, 'value_mismatch' => 0, 'probable' => 0, 'not_filed' => 0, 'no_gstin' => 0, 'no_2b' => 0, 'gst_at_risk' => 0.0, 'gst_matched' => 0.0];
+    $sum = ['bills' => 0, 'matched' => 0, 'value_mismatch' => 0, 'probable' => 0, 'not_filed' => 0, 'no_gstin' => 0, 'no_gst' => 0, 'no_2b' => 0, 'gst_at_risk' => 0.0, 'gst_matched' => 0.0];
     foreach ($bills as &$b) {
         $b['bill_value'] = round((float)$b['bill_value'], 2);
         $b['gst'] = round((float)$b['gst'], 2);
@@ -323,7 +324,10 @@ function gstReconcile(PDO $pdo, ?string $from, ?string $to, ?int $entityId = nul
         $our = $entGstin[(int)$b['entity_id']] ?? null;
         $b['match'] = null;
         $sum['bills']++;
-        if (!gstValidGstin($vg)) { $b['status'] = 'no_gstin'; $sum['no_gstin']++; continue; }
+        if (!gstValidGstin($vg)) {
+            if ($b['gst'] <= 0) { $b['status'] = 'no_gst'; $sum['no_gst']++; } else { $b['status'] = 'no_gstin'; $sum['no_gstin']++; }
+            continue;
+        }
         // Candidate lines: this vendor, billed to this company (or any company if the PO has none)
         $cands = [];
         foreach ($our ? [$our] : array_keys($ents) as $g) foreach ($lines["$g|$vg"] ?? [] as $l) $cands[] = $l;
@@ -338,6 +342,7 @@ function gstReconcile(PDO $pdo, ?string $from, ?string $to, ?int $entityId = nul
             if (!isset($used[$l['id']]) && abs((float)$l['doc_value'] - $b['bill_value']) <= 1 && $l['doc_date'] && $b['bill_date']
                 && abs(strtotime($l['doc_date']) - strtotime($b['bill_date'])) <= 7 * 86400) { $found = $l; $how = 'value_date'; break; }
         }
+        if (!$found && $b['gst'] <= 0) { $b['status'] = 'no_gst'; $sum['no_gst']++; continue; }
         if (!$found) {
             $billYm = $b['bill_date'] ? date('Ym', strtotime($b['bill_date'])) : '';
             $uploaded = false;
