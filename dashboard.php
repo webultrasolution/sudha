@@ -1039,7 +1039,7 @@ if ($canViewLandlords) {
     </div>
     <?php endif; ?>
 
-    <!-- Row 3b: Top 10 own (HA) and traded (TA) sites by contribution, selected FY -->
+    <!-- Row 3b: Top 10 own (HA) and traded (TA) sites by profit-on-cost margin, selected FY -->
     <?php if ($canViewFinancials):
         include_once __DIR__ . '/includes/site_profit_functions.php';
         $tsFrom = $fyStartDateStr; $tsTo = $fyEndDateStr;
@@ -1054,7 +1054,7 @@ if ($canViewLandlords) {
             <div class="box-header" style="display: flex; justify-content: space-between; align-items: center;">
                 <div>
                     <h4 style="margin: 0;"><?php echo $tsGroup['title']; ?></h4>
-                    <span style="font-size: 0.65rem; color: #64748b; font-weight: 600;">Contribution = revenue - site costs · FY <?php echo htmlspecialchars($selectedFY); ?></span>
+                    <span style="font-size: 0.65rem; color: #64748b; font-weight: 600;">Margin = profit ÷ site cost, highest first · FY <?php echo htmlspecialchars($selectedFY); ?></span>
                 </div>
                 <a href="<?php echo BASE_URL; ?>modules/financials/site_profitability.php?owner=<?php echo $tsType; ?>&period=custom&from=<?php echo $tsFrom; ?>&to=<?php echo $tsTo; ?>" style="font-size: 0.7rem; font-weight: 700; color: #0f766e; text-decoration: none;">View all &rarr;</a>
             </div>
@@ -1064,13 +1064,14 @@ if ($canViewLandlords) {
                         <th>#</th>
                         <th>Site</th>
                         <th style="text-align: right;">Revenue</th>
-                        <th style="text-align: right;">Contribution</th>
+                        <th style="text-align: right;">Cost</th>
+                        <th style="text-align: right;">Profit</th>
                         <th style="text-align: right;">Margin</th>
                     </tr>
                 </thead>
                 <tbody>
                     <?php if (empty($tsGroup['rows'])): ?>
-                        <tr><td colspan="5" style="text-align: center; color: #94a3b8; padding: 20px;">No site activity in this FY.</td></tr>
+                        <tr><td colspan="6" style="text-align: center; color: #94a3b8; padding: 20px;">No site activity in this FY.</td></tr>
                     <?php else: foreach ($tsGroup['rows'] as $tsI => $ts): $tsPos = $ts['profit'] >= 0; ?>
                         <tr>
                             <td style="font-weight: 800; color: #64748b;"><?php echo $tsI + 1; ?></td>
@@ -1079,8 +1080,9 @@ if ($canViewLandlords) {
                                 <div style="font-size: 0.68rem; color: #64748b;"><?php echo htmlspecialchars($ts['name']); ?></div>
                             </td>
                             <td style="text-align: right; color: #64748b;"><?php echo formatCurrency($ts['revenue']); ?></td>
+                            <td style="text-align: right; color: #64748b;"><?php echo formatCurrency($ts['cost']); ?></td>
                             <td style="text-align: right; font-weight: 700; color: <?php echo $tsPos ? '#10b981' : '#ef4444'; ?>;"><?php echo formatCurrency($ts['profit']); ?></td>
-                            <td style="text-align: right;"><?php echo $ts['margin'] === null ? '-' : number_format($ts['margin'], 1) . '%'; ?></td>
+                            <td style="text-align: right; font-weight: 700; color: <?php echo $ts['markup'] === null ? '#94a3b8' : ($ts['markup'] >= 0 ? '#10b981' : '#ef4444'); ?>;"><?php echo $ts['markup'] === null ? '<span title="No cost recorded for this site in the FY">No cost</span>' : number_format($ts['markup'], 1) . '%'; ?></td>
                         </tr>
                     <?php endforeach; endif; ?>
                 </tbody>

@@ -87,6 +87,8 @@ function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = n
         $r['revenue'] = round($r['revenue'], 2);
         $r['profit'] = round($r['revenue'] - $r['cost'], 2);
         $r['margin'] = $r['revenue'] > 0 ? round($r['profit'] / $r['revenue'] * 100, 1) : null;
+        // Profit on cost (same as the booking page's margin): can exceed 100%. No cost -> null.
+        $r['markup'] = $r['cost'] > 0 ? round($r['profit'] / $r['cost'] * 100, 1) : null;
         $r['active'] = ($r['revenue'] > 0 || $r['cost'] > 0);
         $out[] = $r;
     }
@@ -95,8 +97,17 @@ function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = n
     return $out;
 }
 
-/** Top N sites of one ownership type (HA = own, TA = traded) that had any revenue or cost in the range. */
+/**
+ * Top N sites of one ownership type (HA = own, TA = traded) that had any revenue or cost in the range,
+ * highest profit-on-cost margin first; sites with no cost recorded come next, loss-making sites last.
+ */
 function getTopSites(PDO $pdo, $ownerType, $limit = 10, $from = null, $to = null) {
     $rows = array_values(array_filter(getSiteContributions($pdo, $from, $to, $ownerType), fn($r) => $r['active']));
+    // Order: profitable sites by margin, then sites with no cost recorded (by profit), then loss-making sites.
+    $group = fn($r) => $r['markup'] === null ? 1 : ($r['markup'] >= 0 ? 0 : 2);
+    usort($rows, fn($a, $b) => ($group($a) <=> $group($b))
+        ?: (($b['markup'] ?? 0) <=> ($a['markup'] ?? 0))
+        ?: ($b['profit'] <=> $a['profit'])
+        ?: strcmp($a['site_code'], $b['site_code']));
     return array_slice($rows, 0, $limit);
 }
