@@ -516,6 +516,10 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
             <button type="button" id="btnBulkPayment" onclick="openBulkPaymentModal()" class="btn" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; padding: 0.45rem 0.85rem; border: none; border-radius: 8px; font-size: 0.78rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; box-shadow: 0 2px 4px rgba(16, 185, 129, 0.25); transition: all 0.2s;" title="Pay selected bills and generate payment advice">
                 <i class="fas fa-layer-group"></i> Pay Selected Bills (<span id="bulkSelectedCount">0</span>)
             </button>
+        <?php elseif ($pType === 'client' && canAdd('financials')): ?>
+            <button type="button" id="btnBulkPayment" onclick="openBulkReceiptModal()" class="btn" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; padding: 0.45rem 0.85rem; border: none; border-radius: 8px; font-size: 0.78rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; box-shadow: 0 2px 4px rgba(16, 185, 129, 0.25); transition: all 0.2s;" title="Record receipt for multiple tax invoices">
+                <i class="fas fa-layer-group"></i> Receive Payment (<span id="bulkSelectedCount">0</span> invoices)
+            </button>
         <?php endif; ?>
         <button type="button" onclick="window.location.href='?partner_id=<?php echo $partner_id; ?>';" class="btn" style="background: #f1f5f9; border: 1px solid #cbd5e1; color: #475569; padding: 0.45rem 0.75rem; border-radius: 8px; font-size: 0.78rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem;">
             <i class="fas fa-undo"></i> Reset
@@ -533,9 +537,9 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
         <table class="table" id="ledgerTable" style="margin: 0; width: 100%; min-width: 1000px; border-collapse: collapse;">
         <thead>
             <tr style="background: #f8fafc; border-bottom: 2px solid #e2e8f0;">
-                <?php if ($pType === 'vendor' && canAdd('financials')): ?>
+                <?php if (canAdd('financials')): ?>
                     <th style="padding: 0.75rem 0.5rem; text-align: center; width: 38px;" class="no-print">
-                        <input type="checkbox" id="selectAllBills" onchange="toggleSelectAllBills(this.checked)" title="Select All Payable Bills" style="cursor: pointer; width: 16px; height: 16px; accent-color: #10b981;">
+                        <input type="checkbox" id="selectAllBills" onchange="toggleSelectAllBills(this.checked)" title="<?php echo ($pType === 'client') ? 'Select All Tax Invoices' : 'Select All Payable Bills'; ?>" style="cursor: pointer; width: 16px; height: 16px; accent-color: #10b981;">
                     </th>
                 <?php endif; ?>
                 <th style="padding: 0.75rem 0.5rem; text-align: left; font-size: 0.68rem; text-transform: uppercase; color: #64748b; font-weight: 800; white-space: nowrap;"><?php echo ($pType == 'client') ? 'Invoice Number' : 'PO Number'; ?></th>
@@ -557,7 +561,7 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
         <tbody>
             <?php if ($period['from']): ?>
             <tr class="opening-row" style="background: #eef2ff; border-bottom: 1px solid #e0e7ff;">
-                <td colspan="<?php echo ($pType === 'vendor' && canAdd('financials')) ? '13' : '12'; ?>" style="padding: 0.7rem 0.75rem; font-weight: 800; color: #3730a3; font-size: 0.78rem;">
+                <td colspan="<?php echo canAdd('financials') ? '13' : '12'; ?>" style="padding: 0.7rem 0.75rem; font-weight: 800; color: #3730a3; font-size: 0.78rem;">
                     Opening Balance b/f as on <?php echo date('d M Y', strtotime($period['from'])); ?>
                     <span style="font-weight: 600; color: #6366f1; font-size: 0.72rem;">(all bills less payments before this date)</span>
                 </td>
@@ -607,15 +611,25 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
                 <?php // "Outstanding Only" view: bills with a balance, plus the payments made against them
                 if ($item['type'] === 'invoice' || $item['type'] === 'po') echo ' data-os-bill="' . (int)$item['id'] . '" data-os-open="' . ($rowOutstanding > 0.009 ? 1 : 0) . '"';
                 elseif ($item['type'] === 'payment') echo ' data-os-parent="' . (int)($pType === 'vendor' ? ($item['proposal_id'] ?? 0) : ($item['invoice_id'] ?? 0)) . '"'; ?>>
-                <?php if ($pType === 'vendor' && canAdd('financials')): ?>
+                <?php if (canAdd('financials')): ?>
                     <td style="padding: 0.65rem 0.5rem; text-align: center;" class="no-print">
-                        <?php if ($item['type'] === 'po' && $rowOutstanding > 0): ?>
+                        <?php if ($pType === 'vendor' && $item['type'] === 'po' && $rowOutstanding > 0): ?>
                             <input type="checkbox" class="bill-select-checkbox" 
                                 data-id="<?php echo intval($item['id']); ?>"
                                 data-ref="<?php echo htmlspecialchars($item['ref'] ?? '', ENT_QUOTES); ?>"
                                 data-inv-no="<?php echo htmlspecialchars($item['po_number'] ?? ($item['ref'] ?? ''), ENT_QUOTES); ?>"
                                 data-inv-date="<?php echo htmlspecialchars((!empty($item['po_date']) && $item['po_date'] !== '0000-00-00') ? $item['po_date'] : ($item['date'] ?? ''), ENT_QUOTES); ?>"
                                 data-campaign="<?php echo htmlspecialchars($combinedCampaignBrand ?: ($item['campaign_name'] ?? '-'), ENT_QUOTES); ?>"
+                                data-total="<?php echo floatval($item['total_amt']); ?>"
+                                data-paid="<?php echo floatval($paid); ?>"
+                                data-outstanding="<?php echo floatval($rowOutstanding); ?>"
+                                onchange="onBillSelectionChange()"
+                                style="cursor: pointer; width: 16px; height: 16px; accent-color: #10b981;">
+                        <?php elseif ($pType === 'client' && $item['type'] === 'invoice' && ($item['sub_type'] ?? '') === 'rental_tax' && round($rowOutstanding, 2) > 0): ?>
+                            <input type="checkbox" class="bill-select-checkbox"
+                                data-id="<?php echo intval($item['id']); ?>"
+                                data-ref="<?php echo htmlspecialchars($item['ref'] ?? '', ENT_QUOTES); ?>"
+                                data-inv-date="<?php echo htmlspecialchars($item['date'] ?? '', ENT_QUOTES); ?>"
                                 data-total="<?php echo floatval($item['total_amt']); ?>"
                                 data-paid="<?php echo floatval($paid); ?>"
                                 data-outstanding="<?php echo floatval($rowOutstanding); ?>"
@@ -879,7 +893,7 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
         </tbody>
         <tfoot>
             <tr style="background: #f1f5f9; border-top: 2px solid #cbd5e1;">
-                <td colspan="<?php echo ($pType === 'vendor' && canAdd('financials')) ? '9' : '8'; ?>" style="padding: 0.85rem 0.75rem; text-align: right; font-weight: 800; color: #475569; text-transform: uppercase; font-size: 0.75rem;">Totals & Closing Balance</td>
+                <td colspan="<?php echo canAdd('financials') ? '9' : '8'; ?>" style="padding: 0.85rem 0.75rem; text-align: right; font-weight: 800; color: #475569; text-transform: uppercase; font-size: 0.75rem;">Totals & Closing Balance</td>
                 <td style="padding: 0.85rem 0.5rem; text-align: right; font-weight: 700; color: #475569; font-size: 0.8rem; white-space: nowrap;"><?php echo formatCurrency($totalBaseAmt); ?></td>
                 <td style="padding: 0.85rem 0.5rem; text-align: right; font-weight: 700; color: #64748b; font-size: 0.8rem; white-space: nowrap;"><?php echo formatCurrency($totalTaxAmt); ?></td>
                 <td style="padding: 0.85rem 0.5rem; text-align: right; font-weight: 800; color: #1e293b; font-size: 0.8rem; white-space: nowrap;"><?php echo formatCurrency($totalInvoiced); ?></td>
@@ -1257,7 +1271,7 @@ function toggleSelectAllBills(checked) {
     const checkboxes = document.querySelectorAll('tbody tr input.bill-select-checkbox');
     checkboxes.forEach(chk => {
         const tr = chk.closest('tr');
-        if (!tr || tr.style.display !== 'none') {
+        if (!tr || (tr.style.display !== 'none' && !tr.classList.contains('os-hidden'))) {
             chk.checked = checked;
         }
     });
@@ -1280,10 +1294,13 @@ function onBillSelectionChange() {
         }
     }
     const allVisible = Array.from(document.querySelectorAll('tbody tr input.bill-select-checkbox'))
-        .filter(chk => chk.closest('tr') && chk.closest('tr').style.display !== 'none');
+        .filter(chk => {
+            const tr = chk.closest('tr');
+            return tr && tr.style.display !== 'none' && !tr.classList.contains('os-hidden');
+        });
     const headerChk = document.getElementById('selectAllBills');
-    if (headerChk && allVisible.length > 0) {
-        headerChk.checked = (checkedBoxes.length === allVisible.length);
+    if (headerChk) {
+        headerChk.checked = (allVisible.length > 0 && checkedBoxes.length === allVisible.length);
     }
 }
 
@@ -1708,6 +1725,335 @@ function copyAdviceTextToClipboard() {
             icon: 'success',
             title: 'Payment Advice copied!'
         });
+    });
+}
+
+function escLedgerHtml(str) {
+    return String(str ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+
+function recalcBulkReceiptTotals() {
+    let totalRec = 0;
+    document.querySelectorAll('.bulk-rec-input').forEach(inp => {
+        const val = parseFloat(inp.value) || 0;
+        if (val > 0) totalRec += val;
+    });
+    const el = document.getElementById('modalTotalRecVal');
+    if (el) {
+        el.textContent = '₹' + totalRec.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    const btn = Swal.getConfirmButton();
+    if (btn) {
+        btn.innerHTML = `<i class="fas fa-check-circle"></i> Save Receipt (₹${totalRec.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`;
+        btn.disabled = (totalRec <= 0);
+    }
+}
+
+function showBulkReceiptDuplicateConfirm(payload, res) {
+    const dups = Array.isArray(res.duplicates) ? res.duplicates : [];
+    const listHtml = dups.map(d => {
+        const amt = parseFloat(d.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const refTxt = d.transaction_id ? ` · Ref: ${escLedgerHtml(d.transaction_id)}` : '';
+        return `<li style="margin-bottom:4px;"><strong>${escLedgerHtml(d.invoice_number || '')}</strong> — ₹${amt} on ${escLedgerHtml(d.payment_date || '')}${refTxt}</li>`;
+    }).join('');
+
+    Swal.fire({
+        icon: 'warning',
+        title: 'Duplicate Receipt Detected',
+        html: `
+            <div style="text-align:left; font-size:13px; color:#334155;">
+                <p style="margin:0 0 8px;">${escLedgerHtml(res.message || 'A receipt with the same invoice, date and amount is already recorded. Save it again?')}</p>
+                ${listHtml ? `<ul style="margin:0; padding-left:18px; color:#9a3412; background:#fff7ed; border:1px solid #fed7aa; border-radius:6px; padding-top:8px; padding-bottom:8px;">${listHtml}</ul>` : ''}
+            </div>
+        `,
+        showCancelButton: true,
+        confirmButtonColor: '#10b981',
+        cancelButtonColor: '#64748b',
+        confirmButtonText: 'Yes, Save Again',
+        cancelButtonText: 'Cancel'
+    }).then(r => {
+        if (r.isConfirmed) {
+            submitBulkReceipt(Object.assign({}, payload, { confirm_duplicate: 1 }));
+        }
+    });
+}
+
+function submitBulkReceipt(payload) {
+    Swal.fire({
+        title: 'Saving Receipt...',
+        html: '<div style="font-size: 13px; color: #64748b;">Recording client receipts...</div>',
+        allowOutsideClick: false,
+        didOpen: () => { Swal.showLoading(); }
+    });
+
+    fetch('../../ajax/save_bulk_receipt.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    })
+    .then(r => r.json())
+    .then(res => {
+        if (res.success) {
+            Swal.fire({
+                icon: 'success',
+                title: 'Receipt Recorded',
+                text: res.message || 'Receipts saved successfully.',
+                confirmButtonColor: '#10b981'
+            }).then(() => location.reload());
+        } else if (res.duplicate) {
+            showBulkReceiptDuplicateConfirm(payload, res);
+        } else {
+            Swal.fire({
+                icon: 'error',
+                title: 'Could Not Save',
+                html: `<div style="white-space: pre-line; text-align: left; font-size: 13px;">${escLedgerHtml(res.message || 'Failed to save receipt.')}</div>`,
+                confirmButtonColor: '#ef4444'
+            });
+        }
+    })
+    .catch(err => {
+        Swal.fire({
+            icon: 'error',
+            title: 'Error',
+            text: err.message || 'Network error while saving receipt.',
+            confirmButtonColor: '#ef4444'
+        });
+    });
+}
+
+function openBulkReceiptModal() {
+    const checkedBoxes = document.querySelectorAll('tbody tr input.bill-select-checkbox:checked');
+    if (checkedBoxes.length === 0) {
+        Swal.fire({
+            icon: 'warning',
+            title: 'No Invoices Selected',
+            text: 'Please select at least one tax invoice using the checkboxes before proceeding.',
+            confirmButtonColor: '#10b981'
+        });
+        return;
+    }
+
+    const items = [];
+    checkedBoxes.forEach(chk => {
+        items.push({
+            id: parseInt(chk.getAttribute('data-id'), 10),
+            ref: chk.getAttribute('data-ref') || '',
+            inv_date: chk.getAttribute('data-inv-date') || '',
+            total: parseFloat(chk.getAttribute('data-total')) || 0,
+            paid: parseFloat(chk.getAttribute('data-paid')) || 0,
+            outstanding: parseFloat(chk.getAttribute('data-outstanding')) || 0
+        });
+    });
+
+    let totalInvVal = 0;
+    let totalBalance = 0;
+    let rowsHtml = '';
+
+    items.forEach(it => {
+        totalInvVal += it.total;
+        totalBalance += it.outstanding;
+        rowsHtml += `
+            <tr style="border-bottom: 1px solid #f1f5f9;">
+                <td style="padding: 7px 8px; text-align: left;">
+                    <strong style="color: #0f172a; font-size: 12.5px;">${escLedgerHtml(it.ref)}</strong>
+                </td>
+                <td style="padding: 7px 8px; text-align: left; font-size: 12px; color: #475569; white-space: nowrap;">
+                    ${escLedgerHtml(it.inv_date || '-')}
+                </td>
+                <td style="padding: 7px 8px; text-align: right; font-size: 12px; color: #475569; white-space: nowrap;">
+                    ₹${it.total.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </td>
+                <td style="padding: 7px 8px; text-align: right; font-size: 12px; font-weight: 700; color: #b91c1c; white-space: nowrap;">
+                    ₹${it.outstanding.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </td>
+                <td style="padding: 7px 8px; text-align: right; white-space: nowrap;">
+                    <div style="display: inline-flex; align-items: center; gap: 2px;">
+                        <span style="font-weight: 700; color: #059669; font-size: 12px;">₹</span>
+                        <input type="number" step="0.01" min="0" max="${it.outstanding}"
+                            class="bulk-rec-input"
+                            data-invoice-id="${it.id}"
+                            data-inv-ref="${escLedgerHtml(it.ref)}"
+                            data-max="${it.outstanding}"
+                            value="${it.outstanding.toFixed(2)}"
+                            style="width: 105px; padding: 4px 6px; border: 1.5px solid #10b981; border-radius: 6px; font-weight: 800; text-align: right; font-size: 12.5px; color: #065f46; background: #f0fdf4;"
+                            oninput="recalcBulkReceiptTotals()"
+                            onfocus="this.select()">
+                    </div>
+                </td>
+            </tr>
+        `;
+    });
+
+    const todayStr = '<?php echo date('Y-m-d'); ?>';
+
+    const modalHtml = `
+        <div style="text-align: left; font-size: 13px; color: #1e293b;">
+            <div style="background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%); border: 1px solid #e2e8f0; border-radius: 8px; padding: 9px 14px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <span style="font-size: 11px; color: #64748b; font-weight: 700; text-transform: uppercase;">Client:</span>
+                    <strong style="font-size: 13.5px; color: #0f172a; margin-left: 4px;">${escLedgerHtml(partnerInfo.name)}</strong>
+                </div>
+                <div style="background: #10b981; color: white; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 800;">
+                    ${items.length} Invoice${items.length > 1 ? 's' : ''} Selected
+                </div>
+            </div>
+
+            <div style="border: 1px solid #e2e8f0; border-radius: 8px; max-height: 210px; overflow-y: auto; margin-bottom: 12px; background: #fff;">
+                <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+                    <thead>
+                        <tr style="background: #f8fafc; border-bottom: 1.5px solid #e2e8f0; color: #64748b; font-size: 10.5px; text-transform: uppercase;">
+                            <th style="padding: 7px 8px; text-align: left;">Invoice No</th>
+                            <th style="padding: 7px 8px; text-align: left;">Date</th>
+                            <th style="padding: 7px 8px; text-align: right;">Total</th>
+                            <th style="padding: 7px 8px; text-align: right;">Balance</th>
+                            <th style="padding: 7px 8px; text-align: right; width: 130px;">Amount Received</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${rowsHtml}
+                    </tbody>
+                </table>
+            </div>
+
+            <div style="background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; padding: 8px 14px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center;">
+                <div style="font-size: 12px; color: #065f46;">
+                    Total Selected: <strong>₹${totalInvVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                    <span style="margin: 0 6px; color: #6ee7b7;">|</span>
+                    Total Balance: <strong>₹${totalBalance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                </div>
+                <div style="font-size: 14px; font-weight: 900; color: #059669;">
+                    Total Receiving: <span id="modalTotalRecVal">₹${totalBalance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                <div>
+                    <label style="display: block; font-size: 11px; font-weight: 800; color: #475569; text-transform: uppercase; margin-bottom: 3px;">
+                        <i class="far fa-calendar-alt"></i> Receipt Date *
+                    </label>
+                    <input type="date" id="bulk_rec_date" value="${todayStr}" max="${todayStr}" style="width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px; font-family: inherit;">
+                </div>
+                <div>
+                    <label style="display: block; font-size: 11px; font-weight: 800; color: #475569; text-transform: uppercase; margin-bottom: 3px;">
+                        <i class="fas fa-university"></i> Mode *
+                    </label>
+                    <select id="bulk_rec_mode" style="width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px; font-family: inherit; background: white;">
+                        <option value="NEFT">Bank Transfer (NEFT/IMPS)</option>
+                        <option value="Cheque">Cheque</option>
+                        <option value="Cash">Cash</option>
+                        <option value="UPI">UPI</option>
+                    </select>
+                </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div>
+                    <label style="display: block; font-size: 11px; font-weight: 800; color: #475569; text-transform: uppercase; margin-bottom: 3px;">
+                        <i class="fas fa-hashtag"></i> Reference / UTR
+                    </label>
+                    <input type="text" id="bulk_rec_ref" placeholder="e.g. UTR / Cheque No / Bank Ref" style="width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px; font-family: inherit;">
+                </div>
+                <div>
+                    <label style="display: block; font-size: 11px; font-weight: 800; color: #475569; text-transform: uppercase; margin-bottom: 3px;">
+                        <i class="far fa-sticky-note"></i> Notes
+                    </label>
+                    <input type="text" id="bulk_rec_notes" placeholder="Optional remark" style="width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px; font-family: inherit;">
+                </div>
+            </div>
+        </div>
+    `;
+
+    Swal.fire({
+        title: '<span style="font-size: 17px; font-weight: 800; color: #0f172a;"><i class="fas fa-receipt" style="color: #10b981;"></i> Record Receipt - Multiple Invoices</span>',
+        html: modalHtml,
+        width: '760px',
+        showCancelButton: true,
+        confirmButtonColor: '#10b981',
+        cancelButtonColor: '#64748b',
+        confirmButtonText: `<i class="fas fa-check-circle"></i> Save Receipt (₹${totalBalance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
+        cancelButtonText: 'Cancel',
+        showLoaderOnConfirm: true,
+        didOpen: () => {
+            recalcBulkReceiptTotals();
+        },
+        preConfirm: async () => {
+            const dateVal = document.getElementById('bulk_rec_date').value;
+            const modeVal = document.getElementById('bulk_rec_mode').value;
+            const refVal = document.getElementById('bulk_rec_ref').value.trim();
+            const notesVal = document.getElementById('bulk_rec_notes').value.trim();
+
+            if (!dateVal) {
+                Swal.showValidationMessage('Please select a valid receipt date.');
+                return false;
+            }
+            if (dateVal > todayStr) {
+                Swal.showValidationMessage('Receipt date cannot be in the future.');
+                return false;
+            }
+
+            const billsPayload = [];
+            const inputs = document.querySelectorAll('.bulk-rec-input');
+            for (const inp of inputs) {
+                const amt = parseFloat(inp.value) || 0;
+                const invId = parseInt(inp.getAttribute('data-invoice-id'), 10);
+                const maxAmt = parseFloat(inp.getAttribute('data-max')) || 0;
+                const invRef = inp.getAttribute('data-inv-ref') || ('#' + invId);
+                if (amt > maxAmt + 0.01) {
+                    Swal.showValidationMessage(`${invRef}: amount cannot exceed balance (₹${maxAmt.toFixed(2)}).`);
+                    return false;
+                }
+                if (amt > 0) {
+                    billsPayload.push({ invoice_id: invId, amount: parseFloat(amt.toFixed(2)) });
+                }
+            }
+
+            if (billsPayload.length === 0) {
+                Swal.showValidationMessage('Please enter an amount received for at least one invoice.');
+                return false;
+            }
+
+            const payload = {
+                partner_id: partnerId,
+                payment_date: dateVal,
+                payment_mode: modeVal,
+                reference_no: refVal,
+                notes: notesVal,
+                bills: billsPayload,
+                confirm_duplicate: 0
+            };
+
+            try {
+                const resp = await fetch('../../ajax/save_bulk_receipt.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const res = await resp.json();
+                if (res.success) {
+                    return { done: true, res };
+                }
+                if (res.duplicate) {
+                    return { duplicate: true, payload, res };
+                }
+                Swal.showValidationMessage(escLedgerHtml(res.message || 'Could not save receipt.').replace(/\n/g, '<br>'));
+                return false;
+            } catch (err) {
+                Swal.showValidationMessage(escLedgerHtml(err.message || 'Network error while saving receipt.'));
+                return false;
+            }
+        }
+    }).then(result => {
+        if (!result.isConfirmed || !result.value) return;
+        if (result.value.done) {
+            Swal.fire({
+                icon: 'success',
+                title: 'Receipt Recorded',
+                text: result.value.res.message || 'Receipts saved successfully.',
+                confirmButtonColor: '#10b981'
+            }).then(() => location.reload());
+        } else if (result.value.duplicate) {
+            showBulkReceiptDuplicateConfirm(result.value.payload, result.value.res);
+        }
     });
 }
 
@@ -2583,6 +2929,9 @@ Regards,
             b.style.background = on ? '#0f766e' : '#fff';
             b.style.color = on ? '#fff' : '#475569';
         });
+        if (typeof onBillSelectionChange === 'function') {
+            onBillSelectionChange();
+        }
     };
 
     // The existing Export PDF / Excel buttons follow the selected view (their own code is unchanged)
