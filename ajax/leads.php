@@ -30,7 +30,7 @@ try {
     if (!leadCan('view')) leadsOut(['success' => false, 'message' => 'You do not have access to leads.'], 403);
 
     $isPost = $_SERVER['REQUEST_METHOD'] === 'POST';
-    $writes = ['save', 'stage', 'assign', 'log_call', 'log_contact', 'followup_add', 'followup_done', 'followup_cancel', 'spam', 'delete'];
+    $writes = ['save', 'stage', 'assign', 'log_call', 'log_contact', 'followup_add', 'followup_done', 'followup_cancel', 'spam', 'delete', 'convert'];
     if (in_array($action, $writes, true)) {
         if (!$isPost) leadsOut(['success' => false, 'message' => 'Use POST.'], 405);
         if (!CsrfToken::validate()) leadsOut(['success' => false, 'message' => 'Page expired. Refresh and try again.', 'error' => 'csrf_token_invalid'], 403);
@@ -45,7 +45,29 @@ try {
 
         case 'list':
             leadImportWebsiteEnquiries($pdo);
+            leadSyncLinks($pdo);
             leadsOut(['success' => true] + leadList($pdo, $_GET));
+
+        case 'board':
+            leadImportWebsiteEnquiries($pdo);
+            leadSyncLinks($pdo);
+            leadsOut(['success' => true] + leadBoard($pdo, $_GET));
+
+        case 'followups':
+            leadSyncLinks($pdo);
+            leadsOut(['success' => true] + leadFollowupList($pdo, $_GET));
+
+        case 'counts':
+            leadSyncLinks($pdo);
+            leadsOut(['success' => true] + leadCounts($pdo));
+
+        case 'client_search':
+            // for "link an existing client" in the convert modal
+            $q = trim((string)($_GET['q'] ?? ''));
+            if (mb_strlen($q) < 2) leadsOut(['success' => true, 'clients' => []]);
+            $st = $pdo->prepare("SELECT id, name, city, phone, gstin FROM partners WHERE type = 'client' AND status = 'active' AND (name LIKE ? OR phone LIKE ? OR gstin LIKE ?) ORDER BY name LIMIT 15");
+            $st->execute(["%$q%", "%$q%", "%$q%"]);
+            leadsOut(['success' => true, 'clients' => $st->fetchAll(PDO::FETCH_ASSOC)]);
 
         case 'export':
             $res = leadList($pdo, ['all_rows' => 1] + $_GET);
@@ -111,6 +133,11 @@ try {
 
         case 'delete':
             leadsOut(['success' => true, 'deleted' => leadDelete($pdo, leadsIds())]);
+
+        case 'convert':
+            $r = leadConvertToClient($pdo, (int)($_POST['id'] ?? 0), $_POST);
+            if (!empty($r['duplicate'])) leadsOut(['success' => false] + $r);
+            leadsOut(['success' => true] + $r);
     }
     leadsOut(['success' => false, 'message' => 'Unknown action.'], 400);
 } catch (LeadError $e) {

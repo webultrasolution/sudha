@@ -123,6 +123,10 @@ function leadEnsureSchema(PDO $pdo): void {
         lead_id INT NULL,
         imported_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+    // Phase 2: when the lead became / was linked to a client (proposals and bookings after this time belong to the lead)
+    if (!$pdo->query("SHOW COLUMNS FROM leads LIKE 'converted_at'")->fetch()) {
+        $pdo->exec("ALTER TABLE leads ADD COLUMN converted_at DATETIME NULL AFTER booking_id");
+    }
     // First run only: give non-admin roles the default lead rights (view/add/edit, no delete).
     // Admin can change them later in Users > Permissions; this never runs again once any 'leads' row exists.
     if (!$pdo->query("SELECT COUNT(*) FROM role_permissions WHERE module_key = 'leads'")->fetchColumn()) {
@@ -143,6 +147,7 @@ function leadCan(string $what): bool {
         case 'edit':   return canEdit('leads') || leadSeeAll();
         case 'delete': return canDelete('leads');
         case 'assign': return leadSeeAll();
+        case 'convert': return leadCan('edit') && (leadSeeAll() || canAdd('clients'));
     }
     return false;
 }
@@ -674,6 +679,8 @@ function leadList(PDO $pdo, array $f): array {
 }
 
 function leadDetail(PDO $pdo, int $id): array {
+    leadFetch($pdo, $id); // access check before syncing
+    leadSyncLinks($pdo, $id);
     $lead = leadDecorate($pdo, leadFetch($pdo, $id));
     $lead['created_by_name'] = leadUserName($pdo, $lead['created_by'] ? (int)$lead['created_by'] : null);
     $lead['partner_name'] = $lead['proposal_number'] = $lead['booking_number'] = null;
@@ -707,7 +714,9 @@ function leadDetail(PDO $pdo, int $id): array {
 
     $dup = leadFindDuplicates($pdo, $lead['phone'], $lead['email'], $id);
     $calls = array_values(array_filter($activities, fn($a) => $a['type'] === 'call'));
+    $lead['proposal_create_url'] = leadProposalUrl($lead);
     return ['lead' => $lead, 'activities' => $activities, 'followups' => $followups, 'next_followup' => $next,
+            'related' => leadRelated($pdo, $lead),
             'call_stats' => ['total' => count($calls), 'reached' => count(array_filter($calls, fn($a) => in_array($a['outcome'], LEAD_REACHED_OUTCOMES, true)))],
             'duplicates' => $dup['leads'], 'client_match' => $dup['client']];
 }
@@ -723,6 +732,245 @@ function leadMeta(PDO $pdo): array {
         'stages' => $stages, 'sources' => $kv(LEAD_SOURCES), 'temperatures' => $kv(LEAD_TEMPERATURES),
         'outcomes' => $outcomes, 'followup_types' => $kv(LEAD_FOLLOWUP_TYPES), 'priorities' => $kv(LEAD_PRIORITIES),
         'lost_reasons' => LEAD_LOST_REASONS, 'users' => $users, 'me' => leadUserId(),
-        'can' => ['add' => leadCan('add'), 'edit' => leadCan('edit'), 'delete' => leadCan('delete'), 'assign' => leadCan('assign'), 'see_all' => leadSeeAll()],
+        'can' => ['add' => leadCan('add'), 'edit' => leadCan('edit'), 'delete' => leadCan('delete'), 'assign' => leadCan('assign'), 'see_all' => leadSeeAll(),
+                  'convert' => leadCan('convert'), 'create_proposal' => leadSeeAll() || canAdd('proposals')],
     ];
+}
+
+
+/* ================= Phase 2: conversion, auto-linking, follow-up lists, counts, board ================= */
+
+/**
+ * Make the lead a client: create a new client (partners.type = 'client') or link an existing one.
+ * $in: mode (new|existing), partner_id (existing), and for new: name, contact_person, phone, email, gstin, address,
+ *      city, district, state, pincode, force (1 = create even if a similar client exists).
+ */
+function leadConvertToClient(PDO $pdo, int $leadId, array $in): array {
+    if (!leadCan('convert')) throw new LeadError('You do not have permission to create clients.');
+    $lead = leadFetch($pdo, $leadId);
+    if (!empty($lead['partner_id'])) throw new LeadError('This lead is already linked to a client.');
+    $mode = ($in['mode'] ?? 'new') === 'existing' ? 'existing' : 'new';
+
+    if ($mode === 'existing') {
+        $st = $pdo->prepare("SELECT id, name FROM partners WHERE id = ? AND type = 'client'");
+        $st->execute([(int)($in['partner_id'] ?? 0)]);
+        $client = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$client) throw new LeadError('Choose an existing client.');
+    } else {
+        $t = function ($k, $def = null) use ($in) { $v = trim((string)($in[$k] ?? '')); return $v !== '' ? $v : $def; };
+        $name = $t('name', $lead['company'] ?: $lead['name']);
+        if (!$name) throw new LeadError('Client name is required.');
+        $gstin = strtoupper((string)$t('gstin', ''));
+        if ($gstin !== '' && !preg_match('/^[0-9]{2}[A-Z0-9]{13}$/', $gstin)) throw new LeadError('GSTIN must be 15 characters.');
+        $phone = $t('phone', $lead['phone']);
+        $email = $t('email', $lead['email']);
+        if ($email && !filter_var($email, FILTER_VALIDATE_EMAIL)) throw new LeadError('Email is not valid.');
+        if (empty($in['force'])) {
+            $dup = leadFindDuplicates($pdo, $phone, $email, $leadId);
+            if ($dup['client']) {
+                return ['duplicate' => true, 'client_match' => $dup['client'],
+                        'message' => 'A client with this phone/email already exists: ' . $dup['client']['name'] . '. Link it instead, or create anyway.'];
+            }
+            $st = $pdo->prepare("SELECT id, name FROM partners WHERE type = 'client' AND LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1");
+            $st->execute([$name]);
+            if ($same = $st->fetch(PDO::FETCH_ASSOC)) {
+                return ['duplicate' => true, 'client_match' => $same,
+                        'message' => 'A client named ' . $same['name'] . ' already exists. Link it instead, or create anyway.'];
+            }
+        }
+        $address = $t('address');
+        $pdo->prepare("INSERT INTO partners (type, name, contact_person, phone, email, gstin, address, billing_address, city, district, state, pincode, status, created_at)
+                       VALUES ('client', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NOW())")
+            ->execute([$name, $t('contact_person', $lead['name']), $phone, $email, $gstin ?: null, $address, $address,
+                       $t('city', $lead['city']), $t('district', $lead['district']), $t('state', $lead['state']), $t('pincode')]);
+        $client = ['id' => (int)$pdo->lastInsertId(), 'name' => $name];
+        if (function_exists('logActivity')) logActivity('create_client', 'partners', $client['id'], 'Client created from lead ' . $lead['lead_code']);
+    }
+
+    $pdo->prepare("UPDATE leads SET partner_id = ?, converted_at = NOW(), updated_at = NOW() WHERE id = ?")->execute([$client['id'], $leadId]);
+    leadLog($pdo, $leadId, 'converted', null, ['meta' => ['partner_id' => (int)$client['id'], 'partner_name' => $client['name'], 'mode' => $mode]]);
+    leadComputeScore($pdo, $leadId);
+    $lead = leadFetch($pdo, $leadId);
+    return ['partner_id' => (int)$client['id'], 'partner_name' => $client['name'], 'proposal_create_url' => leadProposalUrl($lead)];
+}
+
+/** Link to the proposal page for this lead's client (create.php preselects the client from ?client_id=). */
+function leadProposalUrl(array $lead): ?string {
+    if (empty($lead['partner_id'])) return null;
+    $q = ['client_id' => (int)$lead['partner_id'], 'lead_id' => (int)$lead['id']];
+    $campaign = trim((string)($lead['company'] ?: $lead['name']));
+    if ($campaign !== '') $q['campaign'] = $campaign;
+    return 'modules/proposals/create.php?' . http_build_query($q);
+}
+
+/**
+ * Picks up the client's first proposal and booking made after the lead was converted and moves the stage:
+ * proposal found -> proposal_sent, booking found -> won. Runs when a lead is opened and when lists load.
+ * $leadId null = every converted lead that still misses a link (not lost, not spam).
+ */
+function leadSyncLinks(PDO $pdo, ?int $leadId = null): int {
+    $sql = "SELECT id, partner_id, proposal_id, booking_id, stage, converted_at FROM leads
+            WHERE partner_id IS NOT NULL AND is_spam = 0 AND (proposal_id IS NULL OR booking_id IS NULL)" . ($leadId ? " AND id = ?" : " AND stage <> 'lost'");
+    $st = $pdo->prepare($sql);
+    $st->execute($leadId ? [$leadId] : []);
+    $changed = 0;
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $l) {
+        $since = $l['converted_at'] ?: '1970-01-01';
+        $touched = false;
+        if (empty($l['proposal_id'])) {
+            $q = $pdo->prepare("SELECT id, proposal_number FROM proposals WHERE client_id = ? AND created_at >= ? ORDER BY id ASC LIMIT 1");
+            $q->execute([$l['partner_id'], $since]);
+            if ($p = $q->fetch(PDO::FETCH_ASSOC)) {
+                $pdo->prepare("UPDATE leads SET proposal_id = ?, updated_at = NOW() WHERE id = ?")->execute([$p['id'], $l['id']]);
+                $pdo->prepare("INSERT INTO lead_activities (lead_id, type, remark, meta) VALUES (?, 'proposal', ?, ?)")
+                    ->execute([$l['id'], 'Proposal ' . $p['proposal_number'] . ' created', json_encode(['proposal_id' => (int)$p['id'], 'auto' => true])]);
+                $l['proposal_id'] = $p['id'];
+                if ($l['stage'] !== 'lost' && LEAD_STAGE_ORDER[$l['stage']] < LEAD_STAGE_ORDER['proposal_sent']) {
+                    $pdo->prepare("UPDATE leads SET stage = 'proposal_sent' WHERE id = ?")->execute([$l['id']]);
+                    $pdo->prepare("INSERT INTO lead_activities (lead_id, type, meta) VALUES (?, 'stage_change', ?)")
+                        ->execute([$l['id'], json_encode(['from' => $l['stage'], 'to' => 'proposal_sent', 'auto' => true])]);
+                    $l['stage'] = 'proposal_sent';
+                }
+                $touched = true;
+            }
+        }
+        if (empty($l['booking_id'])) {
+            $q = $pdo->prepare("SELECT id, booking_number FROM bookings WHERE status <> 'cancelled' AND created_at >= ?
+                                AND (client_id = ? OR (proposal_id IS NOT NULL AND proposal_id = ?)) ORDER BY id ASC LIMIT 1");
+            $q->execute([$since, $l['partner_id'], (int)$l['proposal_id']]);
+            if ($b = $q->fetch(PDO::FETCH_ASSOC)) {
+                $pdo->prepare("UPDATE leads SET booking_id = ?, updated_at = NOW() WHERE id = ?")->execute([$b['id'], $l['id']]);
+                $pdo->prepare("INSERT INTO lead_activities (lead_id, type, remark, meta) VALUES (?, 'booking', ?, ?)")
+                    ->execute([$l['id'], 'Booking ' . $b['booking_number'] . ' created', json_encode(['booking_id' => (int)$b['id'], 'auto' => true])]);
+                if ($l['stage'] !== 'won') {
+                    $pdo->prepare("UPDATE leads SET stage = 'won', lost_reason = NULL WHERE id = ?")->execute([$l['id']]);
+                    $pdo->prepare("UPDATE lead_followups SET status = 'cancelled', done_at = NOW() WHERE lead_id = ? AND status = 'pending'")->execute([$l['id']]);
+                    $pdo->prepare("INSERT INTO lead_activities (lead_id, type, meta) VALUES (?, 'stage_change', ?)")
+                        ->execute([$l['id'], json_encode(['from' => $l['stage'], 'to' => 'won', 'auto' => true])]);
+                    leadRefreshNextFollowup($pdo, (int)$l['id']);
+                }
+                $touched = true;
+            }
+        }
+        if ($touched) { leadComputeScore($pdo, (int)$l['id']); $changed++; }
+    }
+    return $changed;
+}
+
+/** The client's proposals, bookings and invoices since the lead was converted (for the lead page tabs). */
+function leadRelated(PDO $pdo, array $lead): array {
+    $out = ['proposals' => [], 'bookings' => [], 'invoices' => []];
+    if (empty($lead['partner_id'])) return $out;
+    $since = $lead['converted_at'] ?: '1970-01-01';
+    $st = $pdo->prepare("SELECT id, proposal_number, campaign_name, grand_total, status, approval_status, created_at FROM proposals WHERE client_id = ? AND created_at >= ? ORDER BY id DESC LIMIT 20");
+    $st->execute([$lead['partner_id'], $since]);
+    $out['proposals'] = $st->fetchAll(PDO::FETCH_ASSOC);
+    $st = $pdo->prepare("SELECT id, booking_number, campaign_name, start_date, end_date, grand_total, status, created_at FROM bookings WHERE client_id = ? AND created_at >= ? ORDER BY id DESC LIMIT 20");
+    $st->execute([$lead['partner_id'], $since]);
+    $out['bookings'] = $st->fetchAll(PDO::FETCH_ASSOC);
+    $qtn = $pdo->query("SHOW COLUMNS FROM invoices LIKE 'is_quotation'")->fetch() ? 'i.is_quotation' : '0';
+    $st = $pdo->prepare("SELECT i.id, i.invoice_number, i.type, $qtn AS is_quotation, i.sub_total, i.total_amount, i.payment_status, i.approval_status,
+                                COALESCE(i.invoice_date, DATE(i.created_at)) AS invoice_date, i.booking_id
+                         FROM invoices i JOIN bookings b ON b.id = i.booking_id WHERE b.client_id = ? AND b.created_at >= ? ORDER BY i.id DESC LIMIT 20");
+    $st->execute([$lead['partner_id'], $since]);
+    $out['invoices'] = $st->fetchAll(PDO::FETCH_ASSOC);
+    return $out;
+}
+
+/**
+ * Follow-ups across leads. $f: scope (today|overdue|upcoming|done|all; default today), assigned_to (user id | 'mine' | ''),
+ * type, q, page, per_page. today/overdue/upcoming are pending only; done = done + cancelled.
+ */
+function leadFollowupList(PDO $pdo, array $f): array {
+    $params = [];
+    $scopeSql = leadScopeSql($params);
+    // Non-admins also see follow-ups assigned to them on someone else's lead
+    if (!leadSeeAll()) { $scopeSql = "($scopeSql OR fu.assigned_to = ?)"; $params[] = leadUserId(); }
+    $where = [$scopeSql, 'l.is_spam = 0'];
+    $now = date('Y-m-d H:i:s'); $todayEnd = date('Y-m-d 23:59:59');
+    // today = still due later today; anything already past its time is in overdue only (same as leadCounts)
+    $scopes = [
+        'today'    => ["fu.status = 'pending' AND fu.due_at >= ? AND fu.due_at <= ?", [$now, $todayEnd]],
+        'overdue'  => ["fu.status = 'pending' AND fu.due_at < ?", [date('Y-m-d H:i:s')]],
+        'upcoming' => ["fu.status = 'pending' AND fu.due_at > ?", [$todayEnd]],
+        'done'     => ["fu.status IN ('done','cancelled')", []],
+        'all'      => ['1=1', []],
+    ];
+    $assigned = (string)($f['assigned_to'] ?? '');
+    if ($assigned === 'mine') { $where[] = 'fu.assigned_to = ?'; $params[] = leadUserId(); }
+    elseif ($assigned !== '' && leadSeeAll()) { $where[] = 'fu.assigned_to = ?'; $params[] = (int)$assigned; }
+    if (!empty($f['type']) && isset(LEAD_FOLLOWUP_TYPES[$f['type']])) { $where[] = 'fu.type = ?'; $params[] = $f['type']; }
+    if (($q = trim((string)($f['q'] ?? ''))) !== '') {
+        $where[] = '(l.name LIKE ? OR l.company LIKE ? OR l.lead_code LIKE ? OR l.phone LIKE ?)';
+        array_push($params, "%$q%", "%$q%", "%$q%", "%$q%");
+    }
+    $base = 'FROM lead_followups fu JOIN leads l ON l.id = fu.lead_id WHERE ' . implode(' AND ', $where);
+
+    $counts = [];
+    foreach (['today', 'overdue', 'upcoming', 'done'] as $k) {
+        $st = $pdo->prepare("SELECT COUNT(*) $base AND " . $scopes[$k][0]);
+        $st->execute(array_merge($params, $scopes[$k][1]));
+        $counts[$k] = (int)$st->fetchColumn();
+    }
+    $scope = isset($scopes[$f['scope'] ?? '']) ? $f['scope'] : 'today';
+    $perPage = max(1, min(200, (int)($f['per_page'] ?? 50)));
+    $page = max(1, (int)($f['page'] ?? 1));
+    $order = $scope === 'done' ? 'fu.done_at DESC, fu.id DESC' : 'fu.due_at ASC, fu.id ASC';
+    $st = $pdo->prepare("SELECT COUNT(*) $base AND " . $scopes[$scope][0]);
+    $st->execute(array_merge($params, $scopes[$scope][1]));
+    $total = (int)$st->fetchColumn();
+    $st = $pdo->prepare("SELECT fu.*, l.lead_code, l.name AS lead_name, l.company, l.phone, l.stage, l.temperature
+                         $base AND " . $scopes[$scope][0] . " ORDER BY $order LIMIT $perPage OFFSET " . (($page - 1) * $perPage));
+    $st->execute(array_merge($params, $scopes[$scope][1]));
+    $rows = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $rows[] = [
+            'id' => (int)$r['id'], 'lead_id' => (int)$r['lead_id'], 'lead_code' => $r['lead_code'], 'lead_name' => $r['lead_name'],
+            'company' => $r['company'], 'phone' => $r['phone'], 'phone_digits' => leadNormalizePhone($r['phone']),
+            'stage' => $r['stage'], 'stage_label' => LEAD_STAGES[$r['stage']]['label'] ?? $r['stage'], 'stage_color' => LEAD_STAGES[$r['stage']]['color'] ?? '#64748b',
+            'temperature' => $r['temperature'], 'type' => $r['type'], 'type_label' => LEAD_FOLLOWUP_TYPES[$r['type']] ?? $r['type'],
+            'due_at' => $r['due_at'], 'priority' => $r['priority'], 'status' => $r['status'], 'remark' => $r['remark'],
+            'outcome' => $r['outcome'], 'outcome_label' => $r['outcome'] ? (LEAD_CALL_OUTCOMES[$r['outcome']]['label'] ?? $r['outcome']) : null,
+            'assigned_to' => $r['assigned_to'] ? (int)$r['assigned_to'] : null, 'assigned_name' => leadUserName($pdo, $r['assigned_to'] ? (int)$r['assigned_to'] : null),
+            'done_at' => $r['done_at'], 'done_by_name' => leadUserName($pdo, $r['done_by'] ? (int)$r['done_by'] : null),
+            'is_overdue' => $r['status'] === 'pending' && strtotime($r['due_at']) < time(),
+        ];
+    }
+    return ['rows' => $rows, 'total' => $total, 'page' => $page, 'per_page' => $perPage, 'scope' => $scope, 'counts' => $counts];
+}
+
+/** Pending follow-up counts for the header bell / dashboard: "mine" always, "all" for admin/manager. */
+function leadCounts(PDO $pdo): array {
+    $now = date('Y-m-d H:i:s'); $ts = date('Y-m-d 00:00:00'); $te = date('Y-m-d 23:59:59'); $wk = date('Y-m-d 23:59:59', strtotime('+7 days'));
+    $sql = "SELECT COALESCE(SUM(fu.due_at < ?), 0) AS overdue, COALESCE(SUM(fu.due_at >= ? AND fu.due_at <= ?), 0) AS today,
+                   COALESCE(SUM(fu.due_at > ? AND fu.due_at <= ?), 0) AS next_7_days
+            FROM lead_followups fu JOIN leads l ON l.id = fu.lead_id
+            WHERE fu.status = 'pending' AND l.is_spam = 0 AND l.stage NOT IN ('won','lost')";
+    $p = [$now, $now, $te, $te, $wk]; // "today" = still due later today (overdue ones are counted once, as overdue)
+    $st = $pdo->prepare($sql . " AND fu.assigned_to = ?");
+    $st->execute(array_merge($p, [leadUserId()]));
+    $out = ['mine' => array_map('intval', $st->fetch(PDO::FETCH_ASSOC))];
+    $st = $pdo->prepare("SELECT COUNT(*) FROM leads WHERE is_spam = 0 AND stage = 'new' AND assigned_to = ?");
+    $st->execute([leadUserId()]);
+    $out['mine']['new_leads'] = (int)$st->fetchColumn();
+    if (leadSeeAll()) {
+        $st = $pdo->prepare($sql);
+        $st->execute($p);
+        $out['all'] = array_map('intval', $st->fetch(PDO::FETCH_ASSOC));
+        $out['all']['unassigned'] = (int)$pdo->query("SELECT COUNT(*) FROM leads WHERE is_spam = 0 AND assigned_to IS NULL AND stage NOT IN ('won','lost')")->fetchColumn();
+        $out['all']['new_today'] = (int)$pdo->query("SELECT COUNT(*) FROM leads WHERE is_spam = 0 AND created_at >= CURDATE()")->fetchColumn();
+    }
+    return $out;
+}
+
+/** Kanban board: every stage with its total and up to 100 leads (won/lost: latest 20). Filters: q, source, assigned_to, temperature. */
+function leadBoard(PDO $pdo, array $f): array {
+    $keep = array_intersect_key($f, array_flip(['q', 'source', 'assigned_to', 'temperature']));
+    $columns = [];
+    foreach (array_keys(LEAD_STAGES) as $stage) {
+        $closed = in_array($stage, ['won', 'lost'], true);
+        $res = leadList($pdo, ['stage' => $stage, 'sort' => $closed ? 'updated' : 'score', 'per_page' => $closed ? 20 : 100] + $keep);
+        $columns[] = ['key' => $stage, 'label' => LEAD_STAGES[$stage]['label'], 'color' => LEAD_STAGES[$stage]['color'], 'total' => $res['total'], 'rows' => $res['rows']];
+    }
+    return ['columns' => $columns];
 }

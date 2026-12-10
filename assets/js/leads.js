@@ -475,10 +475,211 @@ window.LeadsApp = (function () {
         if (onSaved) onSaved(res);
     }
 
+    async function openConvertModal(meta, lead, onConverted = null) {
+        const inpStyle = 'width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:13px;font-family:inherit;background:#fff;';
+        const lblStyle = 'display:block;font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:3px;';
+        const defName = lead.company || lead.name || '';
+        let mode = 'new';
+        let selectedPartnerId = 0;
+        let searchTimer = null;
+
+        const html = `
+            <div style="text-align:left;font-size:13px;color:#1e293b;">
+                <div style="display:flex;gap:8px;margin-bottom:12px;">
+                    <button type="button" id="convModeNewBtn" style="flex:1;padding:8px;border-radius:8px;border:1.5px solid #0d9488;background:#0d9488;color:#fff;font-weight:700;cursor:pointer;">New Client</button>
+                    <button type="button" id="convModeExistBtn" style="flex:1;padding:8px;border-radius:8px;border:1.5px solid #cbd5e1;background:#fff;color:#334155;font-weight:700;cursor:pointer;">Link Existing Client</button>
+                </div>
+
+                <div id="convNewWrap" style="max-height:58vh;overflow-y:auto;padding-right:4px;">
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                        <div><label style="${lblStyle}">Client / Company Name *</label><input id="cv_name" value="${esc(defName)}" style="${inpStyle}"></div>
+                        <div><label style="${lblStyle}">Contact Person</label><input id="cv_contact" value="${esc(lead.name || '')}" style="${inpStyle}"></div>
+                        <div><label style="${lblStyle}">Phone</label><input id="cv_phone" value="${esc(lead.phone || '')}" style="${inpStyle}"></div>
+                        <div><label style="${lblStyle}">Email</label><input id="cv_email" value="${esc(lead.email || '')}" style="${inpStyle}"></div>
+                        <div><label style="${lblStyle}">GSTIN (15 chars, optional)</label><input id="cv_gstin" maxlength="15" style="${inpStyle}" placeholder="e.g. 19AAAAA0000A1Z5"></div>
+                        <div><label style="${lblStyle}">City</label><input id="cv_city" value="${esc(lead.city || '')}" style="${inpStyle}"></div>
+                        <div><label style="${lblStyle}">District</label><input id="cv_district" value="${esc(lead.district || '')}" style="${inpStyle}"></div>
+                        <div><label style="${lblStyle}">State</label><input id="cv_state" value="${esc(lead.state || '')}" style="${inpStyle}"></div>
+                        <div><label style="${lblStyle}">Pincode</label><input id="cv_pincode" style="${inpStyle}"></div>
+                        <div><label style="${lblStyle}">Address</label><input id="cv_address" style="${inpStyle}"></div>
+                    </div>
+                </div>
+
+                <div id="convExistWrap" style="display:none;">
+                    <label style="${lblStyle}">Search Existing Client (min 2 chars)</label>
+                    <input id="cv_client_search" placeholder="Type client name, phone, city or GSTIN..." style="${inpStyle}margin-bottom:8px;">
+                    <div id="cv_client_results" style="max-height:220px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:6px;color:#64748b;font-size:12.5px;">
+                        Type at least 2 characters to search clients...
+                    </div>
+                </div>
+            </div>
+        `;
+
+        const collectNewPayload = (force = 0) => ({
+            id: lead.id,
+            mode: 'new',
+            name: document.getElementById('cv_name').value.trim(),
+            contact_person: document.getElementById('cv_contact').value.trim(),
+            phone: document.getElementById('cv_phone').value.trim(),
+            email: document.getElementById('cv_email').value.trim(),
+            gstin: document.getElementById('cv_gstin').value.trim().toUpperCase(),
+            city: document.getElementById('cv_city').value.trim(),
+            district: document.getElementById('cv_district').value.trim(),
+            state: document.getElementById('cv_state').value.trim(),
+            pincode: document.getElementById('cv_pincode').value.trim(),
+            address: document.getElementById('cv_address').value.trim(),
+            force
+        });
+
+        let pendingNewPayload = null;
+
+        const result = await Swal.fire({
+            title: `Convert Lead (${esc(lead.lead_code)}) to Client`,
+            html,
+            width: '620px',
+            showCancelButton: true,
+            confirmButtonColor: '#0d9488',
+            confirmButtonText: 'Convert to Client',
+            showLoaderOnConfirm: true,
+            didOpen: () => {
+                const btnNew = document.getElementById('convModeNewBtn');
+                const btnEx = document.getElementById('convModeExistBtn');
+                const wNew = document.getElementById('convNewWrap');
+                const wEx = document.getElementById('convExistWrap');
+
+                const setMode = (m) => {
+                    mode = m;
+                    wNew.style.display = m === 'new' ? 'block' : 'none';
+                    wEx.style.display = m === 'existing' ? 'block' : 'none';
+                    btnNew.style.background = m === 'new' ? '#0d9488' : '#fff';
+                    btnNew.style.color = m === 'new' ? '#fff' : '#334155';
+                    btnNew.style.borderColor = m === 'new' ? '#0d9488' : '#cbd5e1';
+                    btnEx.style.background = m === 'existing' ? '#0d9488' : '#fff';
+                    btnEx.style.color = m === 'existing' ? '#fff' : '#334155';
+                    btnEx.style.borderColor = m === 'existing' ? '#0d9488' : '#cbd5e1';
+                };
+                btnNew.addEventListener('click', () => setMode('new'));
+                btnEx.addEventListener('click', () => setMode('existing'));
+
+                const searchInp = document.getElementById('cv_client_search');
+                const resBox = document.getElementById('cv_client_results');
+                searchInp.addEventListener('input', () => {
+                    clearTimeout(searchTimer);
+                    const q = searchInp.value.trim();
+                    if (q.length < 2) {
+                        resBox.innerHTML = 'Type at least 2 characters to search clients...';
+                        return;
+                    }
+                    resBox.innerHTML = 'Searching...';
+                    searchTimer = setTimeout(async () => {
+                        try {
+                            const r = await apiGet('client_search', { q });
+                            const list = r.clients || [];
+                            if (!list.length) {
+                                resBox.innerHTML = 'No matching clients found.';
+                                return;
+                            }
+                            resBox.innerHTML = list.map(c => `
+                                <label style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid #f1f5f9;cursor:pointer;">
+                                    <input type="radio" name="cv_exist_partner" value="${parseInt(c.id, 10)}" ${selectedPartnerId === parseInt(c.id, 10) ? 'checked' : ''}>
+                                    <div>
+                                        <div style="font-weight:700;color:#0f172a;">${esc(c.name)}</div>
+                                        <div style="font-size:11.5px;color:#64748b;">${esc([c.city, c.phone, c.gstin].filter(Boolean).join(' · ') || '-')}</div>
+                                    </div>
+                                </label>
+                            `).join('');
+                            resBox.querySelectorAll('input[name="cv_exist_partner"]').forEach(rb => {
+                                rb.addEventListener('change', () => { selectedPartnerId = parseInt(rb.value, 10); });
+                            });
+                        } catch (e) {
+                            resBox.innerHTML = 'Search failed.';
+                        }
+                    }, 250);
+                });
+            },
+            preConfirm: async () => {
+                let payload;
+                if (mode === 'existing') {
+                    if (!selectedPartnerId) {
+                        Swal.showValidationMessage('Please select an existing client.');
+                        return false;
+                    }
+                    payload = { id: lead.id, mode: 'existing', partner_id: selectedPartnerId };
+                } else {
+                    payload = collectNewPayload(0);
+                    if (!payload.name) {
+                        Swal.showValidationMessage('Client / Company Name is required.');
+                        return false;
+                    }
+                    if (payload.gstin && payload.gstin.length !== 15) {
+                        Swal.showValidationMessage('GSTIN must be 15 characters if entered.');
+                        return false;
+                    }
+                    pendingNewPayload = payload;
+                }
+
+                try {
+                    const res = await apiPost('convert', payload);
+                    if (res.success) return { converted: res };
+                    if (res.duplicate && res.client_match) return { duplicate: res };
+                    Swal.showValidationMessage(res.message || 'Conversion failed.');
+                    return false;
+                } catch (err) {
+                    Swal.showValidationMessage(err.message || 'Network error.');
+                    return false;
+                }
+            }
+        });
+
+        if (!result.isConfirmed || !result.value) return null;
+
+        if (result.value.duplicate && pendingNewPayload) {
+            const dup = result.value.duplicate;
+            const cm = dup.client_match;
+            const choice = await Swal.fire({
+                icon: 'warning',
+                title: 'Similar Client Exists',
+                html: `<div style="text-align:left;font-size:13px;">
+                    <p style="margin:0 0 8px;">${esc(dup.message || 'A matching client already exists:')}</p>
+                    <div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:8px 10px;">
+                        <strong>${esc(cm.name)}</strong>
+                    </div>
+                </div>`,
+                showCancelButton: true,
+                showDenyButton: true,
+                confirmButtonColor: '#0d9488',
+                denyButtonColor: '#3b82f6',
+                confirmButtonText: 'Link this client',
+                denyButtonText: 'Create anyway',
+                cancelButtonText: 'Cancel'
+            });
+            let res2 = null;
+            if (choice.isConfirmed) {
+                res2 = await apiPost('convert', { id: lead.id, mode: 'existing', partner_id: cm.id });
+            } else if (choice.isDenied) {
+                res2 = await apiPost('convert', Object.assign({}, pendingNewPayload, { force: 1 }));
+            } else {
+                return null;
+            }
+            if (!res2 || !res2.success) {
+                await Swal.fire('Error', (res2 && res2.message) || 'Conversion failed.', 'error');
+                return null;
+            }
+            toast(`Linked to ${res2.partner_name || 'client'}`);
+            if (onConverted) onConverted(res2);
+            return res2;
+        }
+
+        const conv = result.value.converted;
+        toast(`Converted to ${conv.partner_name || 'client'}`);
+        if (onConverted) onConverted(conv);
+        return conv;
+    }
+
     return {
         esc, toast, apiGet, apiPost, loadMeta,
         formatDateTime, formatDate, timeAgo, tempDot, baseUrl,
         openLeadModal, openLostModal, openCallModal, submitCallOutcome,
-        openFollowupAddModal, openFollowupDoneModal
+        openFollowupAddModal, openFollowupDoneModal, openConvertModal
     };
 })();

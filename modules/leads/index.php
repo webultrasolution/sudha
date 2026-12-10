@@ -47,6 +47,27 @@ if (!canView('leads') && !in_array($_SESSION['user_role'] ?? '', ['admin', 'mana
 .leads-bulk-bar button {
     border: none; padding: 0.4rem 0.85rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; cursor: pointer;
 }
+.leads-view-toggle { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; background: #fff; }
+.leads-view-toggle button {
+    border: none; background: #fff; color: #475569; padding: 0.48rem 0.8rem; font-size: 0.8rem; font-weight: 700; cursor: pointer;
+}
+.leads-view-toggle button.active { background: #0f172a; color: #fff; }
+.leads-board { display: flex; gap: 0.85rem; overflow-x: auto; padding-bottom: 0.75rem; -webkit-overflow-scrolling: touch; align-items: flex-start; }
+.leads-board-col {
+    min-width: 265px; width: 265px; flex-shrink: 0; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px;
+    padding: 0.65rem; max-height: 75vh; display: flex; flex-direction: column;
+}
+.leads-board-col.drag-over { border-color: #0d9488; background: #f0fdfa; }
+.leads-board-col-head {
+    display: flex; justify-content: space-between; align-items: center; padding: 0.35rem 0.4rem 0.6rem;
+    font-size: 0.8rem; font-weight: 800; color: #0f172a;
+}
+.leads-board-cards { overflow-y: auto; flex: 1; min-height: 60px; }
+.leads-board-card {
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.65rem 0.75rem;
+    margin-bottom: 0.55rem; cursor: pointer; box-shadow: 0 1px 3px rgba(15,23,42,0.04);
+}
+.leads-board-card:hover { border-color: #94a3b8; }
 @media (max-width: 768px) {
     .leads-table thead { display: none; }
     .leads-table tbody tr {
@@ -68,6 +89,10 @@ if (!canView('leads') && !in_array($_SESSION['user_role'] ?? '', ['admin', 'mana
             <h2 style="font-size: 1.3rem; margin: 0;"><i class="fas fa-user-tie" style="color: #0d9488;"></i> Leads <span id="leadsTotalLabel" style="font-size: 0.85rem; color: #64748b; font-weight: 600;"></span></h2>
         </div>
         <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+            <div class="leads-view-toggle">
+                <button type="button" id="btnViewList" class="active" onclick="setViewMode('list')"><i class="fas fa-list"></i> List</button>
+                <button type="button" id="btnViewBoard" onclick="setViewMode('board')"><i class="fas fa-columns"></i> Board</button>
+            </div>
             <button type="button" id="btnExportLeads" onclick="exportLeadsCsv()" class="btn" style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 0.55rem 1rem; border-radius: 8px; font-weight: 700; font-size: 0.84rem; cursor: pointer;">
                 <i class="fas fa-file-csv"></i> Export CSV
             </button>
@@ -124,28 +149,33 @@ if (!canView('leads') && !in_array($_SESSION['user_role'] ?? '', ['admin', 'mana
         </div>
     </div>
 
-    <div style="overflow-x: auto;">
-        <table class="table leads-table" style="width: 100%; border-collapse: collapse;">
-            <thead>
-                <tr style="background: #f8fafc; border-bottom: 2px solid #e2e8f0;">
-                    <th style="width: 34px; text-align: center;"><input type="checkbox" id="selectAllLeads" onchange="toggleAllLeads(this.checked)"></th>
-                    <th>Lead</th>
-                    <th>Phone</th>
-                    <th>Source</th>
-                    <th>Stage</th>
-                    <th>Temp</th>
-                    <th>Score</th>
-                    <th>Assigned To</th>
-                    <th>Next Follow-up</th>
-                    <th>Created</th>
-                </tr>
-            </thead>
-            <tbody id="leadsTableBody">
-                <tr><td colspan="10" style="text-align: center; padding: 2rem; color: #64748b;">Loading leads...</td></tr>
-            </tbody>
-        </table>
+    <div id="listViewContainer">
+        <div style="overflow-x: auto;">
+            <table class="table leads-table" style="width: 100%; border-collapse: collapse;">
+                <thead>
+                    <tr style="background: #f8fafc; border-bottom: 2px solid #e2e8f0;">
+                        <th style="width: 34px; text-align: center;"><input type="checkbox" id="selectAllLeads" onchange="toggleAllLeads(this.checked)"></th>
+                        <th>Lead</th>
+                        <th>Phone</th>
+                        <th>Source</th>
+                        <th>Stage</th>
+                        <th>Temp</th>
+                        <th>Score</th>
+                        <th>Assigned To</th>
+                        <th>Next Follow-up</th>
+                        <th>Created</th>
+                    </tr>
+                </thead>
+                <tbody id="leadsTableBody">
+                    <tr><td colspan="10" style="text-align: center; padding: 2rem; color: #64748b;">Loading leads...</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div id="leadsPagination" style="display: flex; justify-content: flex-end; gap: 0.4rem; margin-top: 1rem; flex-wrap: wrap;"></div>
     </div>
-    <div id="leadsPagination" style="display: flex; justify-content: flex-end; gap: 0.4rem; margin-top: 1rem; flex-wrap: wrap;"></div>
+    <div id="boardViewContainer" style="display: none;">
+        <div id="leadsBoard" class="leads-board"></div>
+    </div>
 </div>
 
 <div id="leadsBulkBar" class="leads-bulk-bar">
@@ -161,6 +191,7 @@ if (!canView('leads') && !in_array($_SESSION['user_role'] ?? '', ['admin', 'mana
 <script>
 let leadsMeta = null;
 let currentState = {
+    view: 'list',
     stage: 'all',
     chip: '',
     q: '',
@@ -177,6 +208,7 @@ let searchTimer = null;
 
 function readStateFromUrl() {
     const p = new URLSearchParams(window.location.search);
+    currentState.view = p.get('view') === 'board' ? 'board' : 'list';
     currentState.stage = p.get('stage') || 'all';
     currentState.chip = p.get('chip') || '';
     currentState.q = p.get('q') || '';
@@ -191,6 +223,7 @@ function readStateFromUrl() {
 
 function syncUrlFromState() {
     const p = new URLSearchParams();
+    if (currentState.view === 'board') p.set('view', 'board');
     if (currentState.stage && currentState.stage !== 'all') p.set('stage', currentState.stage);
     if (currentState.chip) p.set('chip', currentState.chip);
     if (currentState.q) p.set('q', currentState.q);
@@ -321,6 +354,20 @@ function renderPagination(total, page, perPage) {
 
 async function fetchLeads() {
     syncUrlFromState();
+    const isBoard = currentState.view === 'board';
+    document.getElementById('btnViewList').classList.toggle('active', !isBoard);
+    document.getElementById('btnViewBoard').classList.toggle('active', isBoard);
+    document.getElementById('listViewContainer').style.display = isBoard ? 'none' : 'block';
+    document.getElementById('boardViewContainer').style.display = isBoard ? 'block' : 'none';
+    document.getElementById('stageTabs').style.display = isBoard ? 'none' : 'flex';
+    document.getElementById('chipRow').style.display = isBoard ? 'none' : 'flex';
+
+    if (isBoard) {
+        document.getElementById('leadsBulkBar').style.display = 'none';
+        await fetchBoard();
+        return;
+    }
+
     const res = await LeadsApp.apiGet('list', {
         stage: currentState.stage === 'all' ? '' : currentState.stage,
         chip: currentState.chip,
@@ -347,6 +394,111 @@ async function fetchLeads() {
     const isSpamView = currentState.chip === 'spam';
     document.getElementById('bulkSpamBtn').style.display = isSpamView ? 'none' : 'inline-block';
     document.getElementById('bulkUnspamBtn').style.display = isSpamView ? 'inline-block' : 'none';
+}
+
+function setViewMode(mode) {
+    currentState.view = mode === 'board' ? 'board' : 'list';
+    fetchLeads();
+}
+
+async function fetchBoard() {
+    const res = await LeadsApp.apiGet('board', {
+        q: currentState.q,
+        source: currentState.source,
+        assigned_to: currentState.assigned_to,
+        temperature: currentState.temperature
+    });
+    if (!res.success) {
+        Swal.fire('Error', res.message || 'Could not load board.', 'error');
+        return;
+    }
+    const cols = res.columns || [];
+    const total = cols.reduce((s, c) => s + (parseInt(c.total || 0, 10)), 0);
+    document.getElementById('leadsTotalLabel').textContent = `(${total} on board)`;
+    renderBoard(cols);
+}
+
+function renderBoard(columns) {
+    const esc = LeadsApp.esc;
+    const canEdit = !!leadsMeta.can?.edit;
+    const boardEl = document.getElementById('leadsBoard');
+    boardEl.innerHTML = columns.map(col => {
+        const cardsHtml = (col.rows || []).map(r => {
+            const dot = LeadsApp.tempDot(r.temperature);
+            const fu = r.next_followup_at
+                ? `<div style="font-size:0.72rem;font-weight:700;color:${r.next_followup_overdue ? '#dc2626' : '#0284c7'};margin-top:4px;"><i class="far fa-clock"></i> ${esc(LeadsApp.formatDateTime(r.next_followup_at))}</div>`
+                : '';
+            return `
+                <div class="leads-board-card" draggable="${canEdit ? 'true' : 'false'}" data-lead-id="${parseInt(r.id, 10)}" data-stage="${esc(col.key)}" onclick="window.location.href='view.php?id=${parseInt(r.id, 10)}'">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                        <span style="font-size:0.7rem;font-weight:800;color:#64748b;">${esc(r.lead_code)}</span>
+                        <span style="width:9px;height:9px;border-radius:50%;background:${dot};display:inline-block;" title="${esc(r.temperature_label || r.temperature)}"></span>
+                    </div>
+                    <div style="font-weight:800;color:#0f172a;font-size:0.86rem;margin-top:2px;">${esc(r.name)}</div>
+                    ${r.company ? `<div style="font-size:0.75rem;color:#64748b;">${esc(r.company)}</div>` : ''}
+                    ${fu}
+                    <div style="font-size:0.72rem;color:#475569;margin-top:5px;border-top:1px solid #f1f5f9;padding-top:4px;">
+                        <i class="fas fa-user" style="color:#94a3b8;"></i> ${esc(r.assigned_name || 'Unassigned')}
+                    </div>
+                </div>
+            `;
+        }).join('') || '<div style="font-size:0.76rem;color:#94a3b8;text-align:center;padding:1rem 0;">No leads</div>';
+
+        return `
+            <div class="leads-board-col" data-stage="${esc(col.key)}">
+                <div class="leads-board-col-head">
+                    <span style="display:inline-flex;align-items:center;gap:6px;">
+                        <span style="width:9px;height:9px;border-radius:50%;background:${esc(col.color)};"></span>
+                        ${esc(col.label)}
+                    </span>
+                    <span style="background:#e2e8f0;color:#334155;padding:1px 7px;border-radius:999px;font-size:0.72rem;">${parseInt(col.total || 0, 10)}</span>
+                </div>
+                <div class="leads-board-cards">${cardsHtml}</div>
+            </div>
+        `;
+    }).join('');
+
+    if (!canEdit) return;
+    let draggedId = null;
+    let draggedFromStage = null;
+
+    boardEl.querySelectorAll('.leads-board-card').forEach(card => {
+        card.addEventListener('dragstart', e => {
+            draggedId = parseInt(card.dataset.leadId, 10);
+            draggedFromStage = card.dataset.stage;
+            card.style.opacity = '0.5';
+            e.dataTransfer.effectAllowed = 'move';
+        });
+        card.addEventListener('dragend', () => {
+            card.style.opacity = '';
+            boardEl.querySelectorAll('.leads-board-col').forEach(c => c.classList.remove('drag-over'));
+        });
+    });
+
+    boardEl.querySelectorAll('.leads-board-col').forEach(col => {
+        col.addEventListener('dragover', e => {
+            e.preventDefault();
+            col.classList.add('drag-over');
+        });
+        col.addEventListener('dragleave', () => col.classList.remove('drag-over'));
+        col.addEventListener('drop', async e => {
+            e.preventDefault();
+            col.classList.remove('drag-over');
+            const toStage = col.dataset.stage;
+            if (!draggedId || !toStage || toStage === draggedFromStage) return;
+            if (toStage === 'lost') {
+                await LeadsApp.openLostModal(leadsMeta, draggedId, fetchLeads);
+                return;
+            }
+            const res = await LeadsApp.apiPost('stage', { id: draggedId, stage: toStage });
+            if (!res.success) {
+                Swal.fire('Error', res.message || 'Could not move lead.', 'error');
+                return;
+            }
+            LeadsApp.toast('Stage updated');
+            fetchLeads();
+        });
+    });
 }
 
 function setStage(stage) { currentState.stage = stage; currentState.page = 1; fetchLeads(); }

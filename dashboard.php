@@ -1104,6 +1104,53 @@ if ($canViewLandlords) {
     </div>
     <?php endif; ?>
 
+    <?php if (canView('leads') || in_array($_SESSION['user_role'] ?? '', ['admin', 'manager'])): ?>
+    <!-- Lead Follow-ups Summary Card -->
+    <div class="table-box" style="margin-bottom: 1.5rem;">
+        <div class="box-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
+            <h4 style="margin: 0;"><i class="fas fa-bell" style="color: #0d9488;"></i> Lead Follow-ups</h4>
+            <a href="modules/leads/followups.php" style="font-size: 0.75rem; text-decoration: none; color: #0d9488; font-weight: 700;">Open Follow-ups <i class="fas fa-arrow-right"></i></a>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.75rem;">
+            <a href="modules/leads/followups.php?scope=overdue" style="text-decoration:none; background:#fef2f2; border:1px solid #fecaca; border-radius:12px; padding:0.75rem 1rem;">
+                <div style="font-size:0.7rem; font-weight:800; color:#b91c1c; text-transform:uppercase;">Overdue</div>
+                <div id="dashLeadOverdue" style="font-size:1.35rem; font-weight:800; color:#dc2626; margin-top:2px;">-</div>
+            </a>
+            <a href="modules/leads/followups.php?scope=today" style="text-decoration:none; background:#eff6ff; border:1px solid #bfdbfe; border-radius:12px; padding:0.75rem 1rem;">
+                <div style="font-size:0.7rem; font-weight:800; color:#1d4ed8; text-transform:uppercase;">Today</div>
+                <div id="dashLeadToday" style="font-size:1.35rem; font-weight:800; color:#2563eb; margin-top:2px;">-</div>
+            </a>
+            <a href="modules/leads/followups.php?scope=upcoming" style="text-decoration:none; background:#f0fdfa; border:1px solid #99f6e4; border-radius:12px; padding:0.75rem 1rem;">
+                <div style="font-size:0.7rem; font-weight:800; color:#0f766e; text-transform:uppercase;">Next 7 Days</div>
+                <div id="dashLeadNext7" style="font-size:1.35rem; font-weight:800; color:#0d9488; margin-top:2px;">-</div>
+            </a>
+            <a href="modules/leads/index.php" style="text-decoration:none; background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:0.75rem 1rem;">
+                <div style="font-size:0.7rem; font-weight:800; color:#475569; text-transform:uppercase;">New Today</div>
+                <div id="dashLeadNew" style="font-size:1.35rem; font-weight:800; color:#0f172a; margin-top:2px;">-</div>
+            </a>
+        </div>
+    </div>
+    <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        fetch('ajax/leads.php?action=counts')
+            .then(r => r.json())
+            .then(res => {
+                if (!res || !res.success) return;
+                const c = res.all || res.mine || {};
+                const elO = document.getElementById('dashLeadOverdue');
+                const elT = document.getElementById('dashLeadToday');
+                const elN = document.getElementById('dashLeadNext7');
+                const elNew = document.getElementById('dashLeadNew');
+                if (elO) elO.textContent = c.overdue ?? 0;
+                if (elT) elT.textContent = c.today ?? 0;
+                if (elN) elN.textContent = c.next_7_days ?? 0;
+                if (elNew) elNew.textContent = (c.new_today ?? c.new_leads) ?? 0;
+            })
+            .catch(() => {});
+    });
+    </script>
+    <?php endif; ?>
+
     <!-- Row 4: Pending Backlog Feed & Campaign Operations Radar -->
     <div class="details-row" style="grid-template-columns: <?php echo hasRole('admin') ? '1.2fr 1fr' : '1fr'; ?>; margin-bottom: 1.5rem;">
         <!-- Pending Approvals Feed -->

@@ -103,7 +103,10 @@ function activityIcon(type) {
         followup_done: ['fa-check-circle', '#10b981'],
         followup_cancelled: ['fa-times-circle', '#94a3b8'],
         marked_spam: ['fa-ban', '#ef4444'],
-        unmarked_spam: ['fa-check', '#10b981']
+        unmarked_spam: ['fa-check', '#10b981'],
+        converted: ['fa-user-check', '#0d9488'],
+        proposal: ['fa-file-contract', '#2563eb'],
+        booking: ['fa-calendar-check', '#059669']
     };
     const [ic, col, fam] = map[type] || ['fa-circle', '#64748b', 'fas'];
     return `<i class="${fam || 'fas'} ${ic}" style="color:${col};"></i>`;
@@ -118,6 +121,11 @@ function renderTopCard(l) {
     const waUrl = waNum ? `https://wa.me/${waNum}?text=${waText}` : '#';
     const canEdit = !!leadsMeta.can?.edit;
     const canDel = !!leadsMeta.can?.delete;
+    const canConvert = !!leadsMeta.can?.convert && !l.partner_id;
+    const canCreateProp = !!leadsMeta.can?.create_proposal && !!l.partner_id && !!l.proposal_create_url;
+    const clientChip = l.partner_id
+        ? ` · Client: <a href="../partners/client_view.php?id=${parseInt(l.partner_id, 10)}" style="background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4;padding:1px 8px;border-radius:999px;font-weight:700;text-decoration:none;"><i class="fas fa-building"></i> ${esc(l.partner_name || 'View Client')}</a>`
+        : '';
 
     return `
         <div class="lead-top-card">
@@ -140,7 +148,7 @@ function renderTopCard(l) {
                         ${l.company ? ' · ' + esc(l.company) : ''}
                         ${l.phone ? ' · <i class="fas fa-phone-alt"></i> ' + esc(l.phone) : ''}
                         · Added ${esc(LeadsApp.timeAgo(l.created_at))}
-                        · Assigned: <strong>${esc(l.assigned_name || 'Unassigned')}</strong>
+                        · Assigned: <strong>${esc(l.assigned_name || 'Unassigned')}</strong>${clientChip}
                     </div>
                 </div>
             </div>
@@ -160,8 +168,8 @@ function renderTopCard(l) {
                         </div>
                     </div>
                 ` : ''}
-                <button type="button" class="lead-btn" disabled title="Phase 2"><i class="fas fa-user-plus"></i> Convert to Client (Phase 2)</button>
-                <button type="button" class="lead-btn" disabled title="Phase 2"><i class="fas fa-file-contract"></i> Create Proposal (Phase 2)</button>
+                ${canConvert ? `<button type="button" class="lead-btn" onclick="openConvertLead()" style="background:#0d9488;color:#fff;border-color:#0d9488;"><i class="fas fa-user-plus"></i> Convert to Client</button>` : ''}
+                ${canCreateProp ? `<a href="${esc(LeadsApp.baseUrl() + l.proposal_create_url)}" class="lead-btn" style="background:#4f46e5;color:#fff;border-color:#4f46e5;"><i class="fas fa-file-contract"></i> Create Proposal</a>` : ''}
             </div>
         </div>
     `;
@@ -194,11 +202,13 @@ function renderTimelineHtml(acts) {
                 <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                     <div>
                         <strong style="text-transform:capitalize;color:#0f172a;">${esc((a.type || '').replace(/_/g, ' '))}</strong>
+                        ${a.meta && a.meta.auto ? `<span style="background:#f3e8ff;color:#7e22ce;padding:1px 6px;border-radius:999px;font-size:0.68rem;font-weight:800;margin-left:4px;">auto</span>` : ''}
                         ${a.outcome_label ? `<span style="background:#eff6ff;color:#1d4ed8;padding:1px 7px;border-radius:999px;font-size:0.72rem;font-weight:700;margin-left:4px;">${esc(a.outcome_label)}</span>` : ''}
                         ${a.duration_sec ? `<span style="color:#64748b;font-size:0.74rem;margin-left:4px;">(${parseInt(a.duration_sec, 10)}s)</span>` : ''}
                     </div>
                     <span style="font-size:0.74rem;color:#94a3b8;">${esc(LeadsApp.formatDateTime(a.created_at))} · ${esc(a.user_name || 'System')}</span>
                 </div>
+                ${a.type === 'converted' && a.meta ? `<div style="color:#0f766e;font-size:0.78rem;margin-top:2px;">Client: <strong>${esc(a.meta.partner_name || '')}</strong> (${esc(a.meta.mode || '')})</div>` : ''}
                 ${a.remark ? `<div style="color:#334155;margin-top:3px;">${esc(a.remark)}</div>` : ''}
             </div>
         </div>
@@ -247,9 +257,58 @@ function renderNotesTab() {
     return form + renderTimelineHtml(notes);
 }
 
+function renderProposalsTab(list) {
+    const esc = LeadsApp.esc;
+    if (!list || !list.length) return '<div style="color:#94a3b8;font-size:0.84rem;">No proposals linked yet.</div>';
+    return list.map(p => `
+        <div style="border:1px solid #e2e8f0;border-radius:10px;padding:0.7rem 0.9rem;margin-bottom:0.55rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+            <div>
+                <a href="../proposals/view.php?id=${parseInt(p.id, 10)}" style="font-weight:800;color:#2563eb;text-decoration:none;">${esc(p.proposal_number)}</a>
+                <div style="font-size:0.8rem;color:#334155;">${esc(p.campaign_name || '-')}</div>
+                <div style="font-size:0.74rem;color:#94a3b8;">${esc(LeadsApp.formatDate(p.created_at))} · ${esc(p.approval_status || p.status || '')}</div>
+            </div>
+            <div style="font-weight:800;color:#0f172a;">₹${Number(p.grand_total || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
+        </div>
+    `).join('');
+}
+
+function renderBookingsTab(list) {
+    const esc = LeadsApp.esc;
+    if (!list || !list.length) return '<div style="color:#94a3b8;font-size:0.84rem;">No bookings linked yet.</div>';
+    return list.map(b => `
+        <div style="border:1px solid #e2e8f0;border-radius:10px;padding:0.7rem 0.9rem;margin-bottom:0.55rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+            <div>
+                <a href="../operations/view_booking.php?id=${parseInt(b.id, 10)}" style="font-weight:800;color:#059669;text-decoration:none;">${esc(b.booking_number)}</a>
+                <div style="font-size:0.8rem;color:#334155;">${esc(b.campaign_name || '-')}</div>
+                <div style="font-size:0.74rem;color:#94a3b8;">${esc(LeadsApp.formatDate(b.start_date))} to ${esc(LeadsApp.formatDate(b.end_date))}</div>
+            </div>
+            <div style="font-weight:800;color:#0f172a;">₹${Number(b.grand_total || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
+        </div>
+    `).join('');
+}
+
+function renderInvoicesTab(list) {
+    const esc = LeadsApp.esc;
+    if (!list || !list.length) return '<div style="color:#94a3b8;font-size:0.84rem;">No invoices linked yet.</div>';
+    return list.map(inv => {
+        const script = inv.type === 'ro' ? 'generate_ro_invoice.php' : 'generate_invoice.php';
+        const qtnBadge = inv.is_quotation == 1 ? '<span style="background:#f3e8ff;color:#7e22ce;padding:1px 6px;border-radius:4px;font-size:0.68rem;font-weight:800;margin-left:5px;">Quotation</span>' : '';
+        return `
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:0.7rem 0.9rem;margin-bottom:0.55rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+                <div>
+                    <a href="../operations/${script}?booking_id=${parseInt(inv.booking_id, 10)}" target="_blank" style="font-weight:800;color:#0f172a;text-decoration:none;">${esc(inv.invoice_number)}</a>${qtnBadge}
+                    <div style="font-size:0.74rem;color:#94a3b8;margin-top:2px;">${esc(LeadsApp.formatDate(inv.invoice_date))} · ${esc(inv.payment_status || '')}</div>
+                </div>
+                <div style="font-weight:800;color:#0f172a;">₹${Number(inv.total_amount || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
+            </div>
+        `;
+    }).join('');
+}
+
 function renderDetail() {
     const esc = LeadsApp.esc;
     const l = leadData.lead;
+    const rel = leadData.related || { proposals: [], bookings: [], invoices: [] };
     const nf = leadData.next_followup;
     const canEdit = !!leadsMeta.can?.edit;
     const score = Math.max(0, Math.min(100, parseInt(l.score || 0, 10)));
@@ -270,7 +329,13 @@ function renderDetail() {
             ? renderFollowupsTab()
             : (activeTab === 'calls'
                 ? renderTimelineHtml((leadData.activities || []).filter(a => a.type === 'call'))
-                : renderNotesTab()));
+                : (activeTab === 'proposals'
+                    ? renderProposalsTab(rel.proposals)
+                    : (activeTab === 'bookings'
+                        ? renderBookingsTab(rel.bookings)
+                        : (activeTab === 'invoices'
+                            ? renderInvoicesTab(rel.invoices)
+                            : renderNotesTab())))));
 
     document.getElementById('leadDetailRoot').innerHTML = `
         ${renderTopCard(l)}
@@ -303,6 +368,9 @@ function renderDetail() {
                         <button type="button" class="lead-tab ${activeTab === 'timeline' ? 'active' : ''}" onclick="switchTab('timeline')">Timeline (${(leadData.activities || []).length})</button>
                         <button type="button" class="lead-tab ${activeTab === 'followups' ? 'active' : ''}" onclick="switchTab('followups')">Follow-ups (${(leadData.followups || []).length})</button>
                         <button type="button" class="lead-tab ${activeTab === 'calls' ? 'active' : ''}" onclick="switchTab('calls')">Calls (${leadData.call_stats?.total || 0})</button>
+                        <button type="button" class="lead-tab ${activeTab === 'proposals' ? 'active' : ''}" onclick="switchTab('proposals')">Proposals (${(rel.proposals || []).length})</button>
+                        <button type="button" class="lead-tab ${activeTab === 'bookings' ? 'active' : ''}" onclick="switchTab('bookings')">Bookings (${(rel.bookings || []).length})</button>
+                        <button type="button" class="lead-tab ${activeTab === 'invoices' ? 'active' : ''}" onclick="switchTab('invoices')">Invoices (${(rel.invoices || []).length})</button>
                         <button type="button" class="lead-tab ${activeTab === 'notes' ? 'active' : ''}" onclick="switchTab('notes')">Notes</button>
                     </div>
                     <div>${tabContent}</div>
@@ -384,6 +452,7 @@ async function changeStage(stageKey) {
     loadDetail();
 }
 function openEditLead() { LeadsApp.openLeadModal(leadsMeta, leadData.lead, loadDetail); }
+function openConvertLead() { LeadsApp.openConvertModal(leadsMeta, leadData.lead, loadDetail); }
 function openFuAdd() { LeadsApp.openFollowupAddModal(leadsMeta, leadId, loadDetail); }
 function openFuDone(fid) { LeadsApp.openFollowupDoneModal(leadsMeta, fid, loadDetail); }
 function openMarkLost() { LeadsApp.openLostModal(leadsMeta, leadId, loadDetail); }

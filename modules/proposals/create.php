@@ -1436,6 +1436,23 @@ function filterSites() {
 
 document.addEventListener('DOMContentLoaded', () => {
     renderPagination();
+    const preClientId = <?php echo intval($_GET['client_id'] ?? 0); ?>;
+    const preCampaign = <?php echo json_encode(trim((string)($_GET['campaign'] ?? '')), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+    if (preCampaign) {
+        const campInp = document.getElementById('campaign_name');
+        if (campInp && !campInp.value.trim()) {
+            campInp.value = preCampaign;
+        }
+    }
+    if (preClientId > 0) {
+        const cliSel = document.getElementById('client_id');
+        if (cliSel) {
+            cliSel.value = String(preClientId);
+            if (cliSel.value === String(preClientId)) {
+                handleClientChange();
+            }
+        }
+    }
 });
 
 (function() {
