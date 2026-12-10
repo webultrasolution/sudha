@@ -23,8 +23,10 @@ $modules = [
     'clients'                 => ['name' => 'Company / Client', 'icon' => 'fa-building', 'desc' => 'Manage client database and settings.'],
     'inventory'               => ['name' => 'Site / Location (Inventory)', 'icon' => 'fa-map-marked-alt', 'desc' => 'Control outdoor media sites and availability.'],
     'vendors'                 => ['name' => 'Vendors', 'icon' => 'fa-truck-loading', 'desc' => 'Manage partners and suppliers.'],
+    'landlords'               => ['name' => 'Landlords', 'icon' => 'fa-house-user', 'desc' => 'Landlords of self sites, rent agreements, dues and payments.'],
     
     // Sales & Operations
+    'leads'                   => ['name' => 'Leads', 'icon' => 'fa-user-tie', 'desc' => 'Lead CRM, calls and follow-ups.'],
     'proposals'               => ['name' => 'Sales / Proposals', 'icon' => 'fa-file-contract', 'desc' => 'Draft campaign plans and proposals.'],
     'bookings'                => ['name' => 'Bookings', 'icon' => 'fa-calendar-check', 'desc' => 'Track confirmed campaigns.'],
     'vendors_printing_po'     => ['name' => 'Vendors Printing PO', 'icon' => 'fa-print', 'desc' => 'Manage POs issued to printing vendors.'],
@@ -75,7 +77,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_permissions'])) 
 
 // Fetch Existing
 $perms = [];
-$stmt = $pdo->query("SELECT * FROM role_permissions");
+$stmt = $pdo->query("SELECT * FROM role_permissions ORDER BY id"); // latest saved row wins, same as getPerms()
 while ($row = $stmt->fetch()) {
     $perms[$row['role']][$row['module_key']] = $row;
 }

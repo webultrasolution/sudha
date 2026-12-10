@@ -87,21 +87,21 @@ $activeEntity = getActiveEntity();
                     <i class="fas fa-th-large"></i> <span>Dashboard</span>
                 </a>
             </li>
-            <?php if (hasRole('admin')): ?>
+            <?php if (canView('leads') || in_array($_SESSION['user_role'] ?? '', ['admin', 'manager'])): ?>
             <li class="nav-item">
-                <a href="<?php echo BASE_URL; ?>modules/admin/enquiries.php" class="nav-link <?php echo $activePage == 'enquiries' ? 'active' : ''; ?>">
-                    <i class="fas fa-envelope-open-text"></i> <span>Enquiries / Leads</span>
+                <a href="<?php echo BASE_URL; ?>modules/leads/index.php" class="nav-link <?php echo $activePage == 'leads' ? 'active' : ''; ?>">
+                    <i class="fas fa-user-tie"></i> <span>Leads</span>
                 </a>
             </li>
             <?php endif; ?>
 
             <!-- Master Data Submenu -->
-            <?php if (canView('clients') || canView('inventory') || canView('vendors')): ?>
+            <?php if (canView('clients') || canView('inventory') || canView('vendors') || canView('landlords')): ?>
             <li class="nav-item has-submenu">
-                <a href="#" class="nav-link submenu-toggle <?php echo in_array($activePage, ['clients', 'sites', 'vendors']) ? 'active submenu-open' : ''; ?>">
+                <a href="#" class="nav-link submenu-toggle <?php echo in_array($activePage, ['clients', 'sites', 'vendors', 'landlords']) ? 'active submenu-open' : ''; ?>">
                     <i class="fas fa-database"></i> <span>Master Data</span> <i class="fas fa-chevron-down toggle-icon" style="margin-left: auto; font-size: 0.8rem;"></i>
                 </a>
-                <ul class="submenu" style="<?php echo in_array($activePage, ['clients', 'sites', 'vendors']) ? 'display: block;' : 'display: none;'; ?>">
+                <ul class="submenu" style="<?php echo in_array($activePage, ['clients', 'sites', 'vendors', 'landlords']) ? 'display: block;' : 'display: none;'; ?>">
                     <?php if (canView('clients')): ?>
                     <li><a href="<?php echo BASE_URL; ?>modules/partners/clients.php" class="<?php echo $activePage == 'clients' ? 'active-sub' : ''; ?>"><i class="fas fa-building"></i> Company/Client</a></li>
                     <?php endif; ?>
@@ -110,6 +110,9 @@ $activeEntity = getActiveEntity();
                     <?php endif; ?>
                     <?php if (canView('vendors')): ?>
                     <li><a href="<?php echo BASE_URL; ?>modules/partners/vendors.php" class="<?php echo $activePage == 'vendors' ? 'active-sub' : ''; ?>"><i class="fas fa-truck-loading"></i> Vendors</a></li>
+                    <?php endif; ?>
+                    <?php if (canView('landlords')): ?>
+                    <li><a href="<?php echo BASE_URL; ?>modules/landlords/index.php" class="<?php echo $activePage == 'landlords' ? 'active-sub' : ''; ?>"><i class="fas fa-house-user"></i> Landlords</a></li>
                     <?php endif; ?>
                 </ul>
             </li>
