@@ -22,21 +22,21 @@ else { $period = 'fy'; }
 $owner = in_array($_GET['owner'] ?? '', ['HA', 'TA'], true) ? $_GET['owner'] : '';
 $q = trim($_GET['q'] ?? '');
 $showIdle = !empty($_GET['idle']);
-$sort = ($_GET['sort'] ?? '') === 'profit' ? 'profit' : 'margin';
+$sort = ($_GET['sort'] ?? '') === 'margin' ? 'margin' : 'profit';
 
 $rows = getSiteContributions($pdo, $from, $to, $owner ?: null, $q);
 if (!$showIdle) $rows = array_values(array_filter($rows, fn($r) => $r['active']));
-if ($sort === 'margin') $rows = sortSitesByMarkup($rows); // getSiteContributions already orders by profit
+if ($sort === 'margin') $rows = sortSitesByMargin($rows); // getSiteContributions already orders by profit
 
 if (($_GET['export'] ?? '') === 'csv') {
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="site_profitability_' . ($from ?: 'all') . '_' . ($to ?: 'all') . '.csv"');
     $o = fopen('php://output', 'w');
     fwrite($o, "\xEF\xBB\xBF");
-    fputcsv($o, ['Rank', 'Site Code', 'Site', 'Type', 'Location', 'City', 'Bookings', 'Revenue', 'Vendor PO', 'Printing', 'Landlord Rent', 'Flex Mounting', 'Total Cost', 'Contribution', 'Margin % (on cost)']);
+    fputcsv($o, ['Rank', 'Site Code', 'Site', 'Type', 'Location', 'City', 'Bookings', 'Revenue', 'Vendor PO', 'Printing', 'Landlord Rent', 'Flex Mounting', 'Total Cost', 'Contribution', 'Margin % (profit / revenue)']);
     foreach ($rows as $i => $r) {
         fputcsv($o, [$i + 1, $r['site_code'], $r['name'], $r['owner_type'] === 'HA' ? 'Own (HA)' : 'Traded (TA)', $r['location'], $r['city'], $r['bookings'],
-            $r['revenue'], round($r['po_cost'], 2), round($r['printing_cost'], 2), round($r['rent'], 2), round($r['mounting_cost'], 2), $r['cost'], $r['profit'], $r['markup'] === null ? 'No cost' : $r['markup']]);
+            $r['revenue'], round($r['po_cost'], 2), round($r['printing_cost'], 2), round($r['rent'], 2), round($r['mounting_cost'], 2), $r['cost'], $r['profit'], $r['margin'] === null ? 'No revenue' : $r['margin']]);
     }
     exit;
 }
@@ -80,7 +80,7 @@ $qs = fn($extra = []) => '?' . http_build_query(array_merge(['period' => $period
     <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:10px;margin-bottom:12px">
         <div>
             <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">Site Profitability</h2>
-            <div style="font-size:.78rem;color:#64748b">Revenue = invoice base amount (approved invoices, no GST); for a period, only the booking days inside it count (pro rata), same for co-vendor PO. Contribution = revenue minus co-vendor PO, printing, landlord rent and flex mounting cost. Margin = contribution ÷ cost (same as the booking page). Same rules as each site's P&amp;L.</div>
+            <div style="font-size:.78rem;color:#64748b">Revenue = invoice base amount (approved invoices, no GST); for a period, only the booking days inside it count (pro rata), same for co-vendor PO. Contribution = revenue minus co-vendor PO, printing, landlord rent and flex mounting cost. Margin = contribution ÷ revenue. Same rules as each site's P&amp;L.</div>
         </div>
         <a class="sp-btn ghost" href="<?php echo htmlspecialchars($qs(['export' => 'csv'])); ?>"><i class="fas fa-file-csv"></i> Export CSV</a>
     </div>
@@ -94,7 +94,7 @@ $qs = fn($extra = []) => '?' . http_build_query(array_merge(['period' => $period
         <input type="hidden" name="owner" value="<?php echo htmlspecialchars($owner); ?>">
         <input type="hidden" name="sort" value="<?php echo $sort; ?>">
         <div class="sp-seg" title="Ranking order">
-            <?php foreach (['margin' => 'By margin', 'profit' => 'By profit'] as $k => $lbl): ?>
+            <?php foreach (['profit' => 'By profit', 'margin' => 'By margin'] as $k => $lbl): ?>
                 <a class="<?php echo $sort === $k ? 'on' : ''; ?>" href="<?php echo htmlspecialchars($qs(['sort' => $k])); ?>"><?php echo $lbl; ?></a>
             <?php endforeach; ?>
         </div>
@@ -117,7 +117,7 @@ $qs = fn($extra = []) => '?' . http_build_query(array_merge(['period' => $period
         <div class="sp-card"><div class="lbl">Revenue</div><div class="val"><?php echo $inr($tot['revenue']); ?></div></div>
         <div class="sp-card"><div class="lbl">Cost</div><div class="val" style="color:#dc2626"><?php echo $inr($tot['cost']); ?></div></div>
         <div class="sp-card"><div class="lbl">Contribution</div><div class="val" style="color:<?php echo $tot['profit'] >= 0 ? '#15803d' : '#dc2626'; ?>"><?php echo $inr($tot['profit']); ?></div></div>
-        <div class="sp-card"><div class="lbl">Margin (on cost)</div><div class="val"><?php echo $tot['cost'] > 0 ? number_format($tot['profit'] / $tot['cost'] * 100, 1) . '%' : '-'; ?></div></div>
+        <div class="sp-card"><div class="lbl">Margin</div><div class="val"><?php echo $tot['revenue'] > 0 ? number_format($tot['profit'] / $tot['revenue'] * 100, 1) . '%' : '-'; ?></div></div>
     </div>
 
     <div style="font-size:.75rem;color:#64748b;margin-bottom:8px"><?php echo $from ? date('d M Y', strtotime($from)) . ' to ' . date('d M Y', strtotime($to)) : 'All time'; ?><?php echo $owner ? ' · ' . ($owner === 'HA' ? 'Own (HA) sites' : 'Traded (TA) sites') : ' · HA and TA'; ?></div>
@@ -145,7 +145,7 @@ $qs = fn($extra = []) => '?' . http_build_query(array_merge(['period' => $period
                     <td class="num"><?php echo $r['mounting_cost'] ? $inr($r['mounting_cost']) : '-'; ?></td>
                     <td class="num" style="color:#dc2626"><?php echo $inr($r['cost']); ?></td>
                     <td class="num" style="font-weight:800;color:<?php echo $pos ? '#15803d' : '#dc2626'; ?>"><?php echo $inr($r['profit']); ?></td>
-                    <td class="num" style="font-weight:700;color:<?php echo $r['markup'] === null ? '#94a3b8' : ($r['markup'] >= 0 ? '#15803d' : '#dc2626'); ?>"><?php echo $r['markup'] === null ? '<span title="No cost recorded for this site in the period">No cost</span>' : number_format($r['markup'], 1) . '%'; ?></td>
+                    <td class="num" style="font-weight:700;color:<?php echo $r['margin'] === null ? '#94a3b8' : ($r['margin'] >= 0 ? '#15803d' : '#dc2626'); ?>"><?php echo $r['margin'] === null ? '<span title="No revenue for this site in the period">-</span>' : number_format($r['margin'], 1) . '%'; ?></td>
                     <td><div class="sp-track" title="Share of the largest contribution"><div class="sp-fill" style="width:<?php echo round(abs($r['profit']) / $maxAbs * 100); ?>%;background:<?php echo $pos ? '#10b981' : '#ef4444'; ?>"></div></div></td>
                 </tr>
             <?php endforeach; ?>

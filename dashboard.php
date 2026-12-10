@@ -1034,7 +1034,7 @@ if ($canViewLandlords) {
     </div>
     <?php endif; ?>
 
-    <!-- Row 3b: Top 10 own (HA) and traded (TA) sites by profit-on-cost margin, selected FY -->
+    <!-- Row 3b: Top 10 own (HA) and traded (TA) sites by profit (margin = profit / revenue), selected FY -->
     <?php if ($canViewFinancials):
         include_once __DIR__ . '/includes/site_profit_functions.php';
         $tsFrom = $fyStartDateStr; $tsTo = $fyEndDateStr;
@@ -1049,7 +1049,7 @@ if ($canViewLandlords) {
             <div class="box-header" style="display: flex; justify-content: space-between; align-items: center;">
                 <div>
                     <h4 style="margin: 0;"><?php echo $tsGroup['title']; ?></h4>
-                    <span style="font-size: 0.65rem; color: #64748b; font-weight: 600;">Margin = profit ÷ site cost, highest first · FY <?php echo htmlspecialchars($selectedFY); ?></span>
+                    <span style="font-size: 0.65rem; color: #64748b; font-weight: 600;">Highest profit first · Margin = profit ÷ revenue · FY <?php echo htmlspecialchars($selectedFY); ?></span>
                 </div>
                 <a href="<?php echo BASE_URL; ?>modules/financials/site_profitability.php?owner=<?php echo $tsType; ?>&period=custom&from=<?php echo $tsFrom; ?>&to=<?php echo $tsTo; ?>" style="font-size: 0.7rem; font-weight: 700; color: #0f766e; text-decoration: none;">View all &rarr;</a>
             </div>
@@ -1089,7 +1089,7 @@ if ($canViewLandlords) {
                             <td style="text-align: right; color: #64748b;"><?php echo formatCurrency($ts['revenue']); ?></td>
                             <td style="text-align: right; color: #64748b;"><?php echo formatCurrency($ts['cost']); ?></td>
                             <td style="text-align: right; font-weight: 700; color: <?php echo $tsPos ? '#10b981' : '#ef4444'; ?>;"><?php echo formatCurrency($ts['profit']); ?></td>
-                            <td style="text-align: right; font-weight: 700; color: <?php echo $ts['markup'] === null ? '#94a3b8' : ($ts['markup'] >= 0 ? '#10b981' : '#ef4444'); ?>;"><?php echo $ts['markup'] === null ? '<span title="No cost recorded for this site in the FY">No cost</span>' : number_format($ts['markup'], 1) . '%'; ?></td>
+                            <td style="text-align: right; font-weight: 700; color: <?php echo $ts['margin'] === null ? '#94a3b8' : ($ts['margin'] >= 0 ? '#10b981' : '#ef4444'); ?>;"><?php echo $ts['margin'] === null ? '<span title="No revenue for this site in the FY">-</span>' : number_format($ts['margin'], 1) . '%'; ?></td>
                         </tr>
                     <?php endforeach; endif; ?>
                 </tbody>
