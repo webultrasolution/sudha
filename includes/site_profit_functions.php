@@ -5,10 +5,12 @@
  *   revenue   = invoice base amount: the site's booking lines on bookings with an approved tax invoice / quotation
  *               (GST not included). With a range, only the booking days inside it count, pro rata
  *               (a line without a period counts on its invoice date)
- *   costs     = co-vendor PO lines on the site, base amount, pro rata for the PO line days inside the range (no period: PO date)
- *             + vendor printing POs (rate x site sqft, created date)
+ *   costs     = co-vendor PO lines on the site, only once the vendor's tax invoice is approved by admin, valued as per
+ *               that invoice (base amount), pro rata for the PO line days inside the range (no period: PO date)
+ *             + vendor printing (rate x site sqft, created date), only when its PO's vendor invoice is approved and
+ *               that PO has no line for the site (a PO line already is the cost, never both)
  *             + landlord rent of own (HA) sites, pro rata for the days in range
- *             + Flex Mounting cost on the site (approved entries, entry date)
+ *             + Flex Mounting cost on the site, only the part whose payment admin has approved (entry date)
  *   profit    = revenue - costs; margin = profit / revenue
  * Dates are 'Y-m-d' or null (null = all time; rent then runs up to today, as on the site page).
  */
@@ -39,6 +41,26 @@ function siteBookingCostsWithoutPO(PDO $pdo, $from = null, $to = null, $siteId =
     $st = $pdo->prepare($sql . " ORDER BY b.created_at DESC");
     $st->execute($params);
     return $st->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** Purchase orders whose cost counts: vendor tax invoice submitted and approved by admin, PO not cancelled. */
+const SITE_COST_PO_WHERE = "po.vendor_invoice_approval_status = 'approved' AND po.status <> 'cancelled' AND po.approval_status = 'approved'";
+
+/** Printing rate rows (alias vpr) that count: their PO's vendor invoice is approved and that PO has no line for the site (else the PO line is the cost). */
+function siteCostPrintingWhere() {
+    return "EXISTS (SELECT 1 FROM purchase_orders po WHERE po.po_number = vpr.po_number AND " . SITE_COST_PO_WHERE . "
+                    AND NOT EXISTS (SELECT 1 FROM po_items pix WHERE pix.po_id = po.id AND pix.site_id = vpr.site_id))";
+}
+
+/**
+ * PO lines that count as site cost (see SITE_COST_PO_WHERE), as a derived table `pi` with site_id, start_date, end_date,
+ * po_id, created_at and cost = line cost scaled to the vendor invoice (invoice amount / PO total), i.e. the invoice's base amount.
+ */
+function siteCostPoLinesSql() {
+    return "(SELECT pi.site_id, pi.start_date, pi.end_date, pi.po_id, po.created_at,
+                    ROUND(pi.cost * CASE WHEN po.vendor_invoice_amount > 0 AND po.total_amount > 0 THEN po.vendor_invoice_amount / po.total_amount ELSE 1 END, 2) AS cost
+             FROM po_items pi JOIN purchase_orders po ON po.id = pi.po_id
+             WHERE " . SITE_COST_PO_WHERE . ") pi";
 }
 
 /**
@@ -83,12 +105,14 @@ function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = n
                     'bi', 'amount', 'COALESCE(i.invoice_date, i.created_at)', 'b.id', $from, $to) as [$sid, $amt, $n]) {
         if (isset($rows[$sid])) { $rows[$sid]['revenue'] = floatval($amt); $rows[$sid]['bookings'] = intval($n); }
     }
-    foreach (siteSumByPeriod($pdo, "po_items pi JOIN purchase_orders po ON po.id = pi.po_id JOIN partners v ON v.id = po.vendor_id",
-                    'pi', 'cost', 'po.created_at', 'po.id', $from, $to) as [$sid, $amt]) {
+    // Vendor PO cost only after the vendor's invoice is approved, as per that invoice
+    foreach (siteSumByPeriod($pdo, siteCostPoLinesSql(), 'pi', 'cost', 'pi.created_at', 'pi.po_id', $from, $to) as [$sid, $amt]) {
         if (isset($rows[$sid])) $rows[$sid]['po_cost'] = floatval($amt);
     }
     // Booking purchase amounts are not a cost any more: only co-vendor POs count (booking_cost stays 0)
-    foreach ($grab("SELECT vpr.site_id, COALESCE(SUM(vpr.rate_per_sqft), 0) FROM vendor_printing_rates vpr JOIN partners p ON p.id = vpr.vendor_id WHERE 1=1", 'vpr.created_at') as [$sid, $rate]) {
+    // Vendor printing only when its PO's vendor invoice is approved
+    foreach ($grab("SELECT vpr.site_id, COALESCE(SUM(vpr.rate_per_sqft), 0) FROM vendor_printing_rates vpr JOIN partners p ON p.id = vpr.vendor_id
+                    WHERE " . siteCostPrintingWhere(), 'vpr.created_at') as [$sid, $rate]) {
         if (isset($rows[$sid])) $rows[$sid]['printing_cost'] = floatval($rate) * floatval($rows[$sid]['width']) * floatval($rows[$sid]['height']);
     }
     foreach (landlordRentForPeriod($pdo, $from ?: null, $to ?: null)['rows'] as $r) {

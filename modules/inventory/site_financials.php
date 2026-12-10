@@ -112,10 +112,11 @@ foreach ($invoices as $inv) {
     $total_booking_costs += floatval($inv['purchase_amount']);
 }
 
-// 2. Fetch Expenses (Vendor POs)
+// 2. Fetch Expenses (Vendor POs): only once the vendor's tax invoice is approved, valued as per that invoice
+include_once __DIR__ . '/../../includes/site_profit_functions.php';
 $stmtExp = $pdo->prepare("
-    SELECT po.id as po_id, po.po_number, pi.cost, pi.start_date, pi.end_date, v.name as vendor_name, po.created_at
-    FROM po_items pi
+    SELECT po.id as po_id, po.po_number, pi.cost, pi.start_date, pi.end_date, v.name as vendor_name, po.created_at, po.vendor_invoice_no
+    FROM " . siteCostPoLinesSql() . "
     JOIN purchase_orders po ON pi.po_id = po.id
     JOIN partners v ON po.vendor_id = v.id
     WHERE pi.site_id = ?
@@ -139,6 +140,7 @@ $stmtPrint = $pdo->prepare("
     FROM vendor_printing_rates vpr
     JOIN partners p ON vpr.vendor_id = p.id
     WHERE vpr.site_id = ? $date_condition_vpr
+      AND " . siteCostPrintingWhere() . "
     ORDER BY vpr.created_at DESC
 ");
 $stmtPrint->execute($params_vpr);
@@ -158,7 +160,7 @@ if ($site['owner_type'] === 'HA') {
     $total_expenses += $landlordRent['total'];
 }
 
-// 5. Flex mounting labour (approved Flex Mounting Register trips: labour + share of food/travel/misc)
+// 5. Flex mounting labour (approved Flex Mounting Register trips: labour + share of food/travel/misc), only the part whose payment admin has approved
 include_once __DIR__ . '/../../includes/mounting_functions.php';
 $mountingRows = [];
 try {
@@ -576,7 +578,7 @@ include_once __DIR__ . '/../../includes/header.php';
                                         <div style="font-size: 0.65rem; color: #64748b;"><?php echo rtrim(rtrim(number_format($mr['sqft'], 2), '0'), '.'); ?> sqft · labour ₹<?php echo number_format($mr['labour_amount'], 2); ?> + food/travel/misc ₹<?php echo number_format($mr['overhead_share'], 2); ?></div>
                                     </td>
                                     <td style="padding: 0.65rem 0.75rem; text-align: right; border-top-right-radius: 6px; border-bottom-right-radius: 6px; border: 1px solid #cffafe; border-left: none;">
-                                        <div style="font-weight: 800; color: #ef4444; font-size: 0.85rem;">₹<?php echo number_format($mr['total_cost'], 2); ?></div>
+                                        <div style="font-weight: 800; color: #ef4444; font-size: 0.85rem;">₹<?php echo number_format($mr['total_cost'], 2); ?></div><?php if (abs($mr['entry_cost'] - $mr['total_cost']) > 0.009): ?><div style="font-size: 0.6rem; color: #64748b;">paid part of ₹<?php echo number_format($mr['entry_cost'], 2); ?></div><?php endif; ?>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>

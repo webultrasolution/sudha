@@ -758,10 +758,12 @@ function suggestMountingBrands(PDO $pdo, $q, $limit = 15) {
  * Each row: trip_id, trip_number, trip_date, contractor_name, sqft, labour_amount, overhead_share, total_cost, payment_status.
  */
 function getSiteMountingExpenses(PDO $pdo, $siteId, $from = null, $to = null) {
+    // Only the part of the entry whose payment admin has approved counts (total_cost); entry_cost = the site's full share
     $sql = "SELECT t.id AS trip_id, t.trip_number, t.trip_date, t.contractor_name, t.payment_status,
-                   mts.sqft, mts.labour_amount, mts.overhead_share, mts.total_cost
+                   mts.sqft, mts.labour_amount, mts.overhead_share, mts.total_cost AS entry_cost,
+                   ROUND(mts.total_cost * LEAST(1, t.paid_amount / NULLIF(t.total_amount, 0)), 2) AS total_cost
             FROM mounting_trip_sites mts JOIN mounting_trips t ON t.id = mts.trip_id
-            WHERE mts.site_id = ? AND t.approval_status = 'approved'";
+            WHERE mts.site_id = ? AND t.approval_status = 'approved' AND t.paid_amount > 0";
     $p = [intval($siteId)];
     if ($from) { $sql .= " AND t.trip_date >= ?"; $p[] = $from; }
     if ($to) { $sql .= " AND t.trip_date <= ?"; $p[] = $to; }
@@ -770,10 +772,11 @@ function getSiteMountingExpenses(PDO $pdo, $siteId, $from = null, $to = null) {
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
-/** Total approved mounting cost per site (for site-wise P&L reports): [site_id => amount]. */
+/** Mounting cost per site counted in P&L reports: the part of approved entries whose payment admin has approved. [site_id => amount] */
 function getMountingCostBySite(PDO $pdo, $from = null, $to = null) {
-    $sql = "SELECT mts.site_id, SUM(mts.total_cost) AS cost FROM mounting_trip_sites mts JOIN mounting_trips t ON t.id = mts.trip_id
-            WHERE t.approval_status = 'approved'";
+    $sql = "SELECT mts.site_id, SUM(ROUND(mts.total_cost * LEAST(1, t.paid_amount / NULLIF(t.total_amount, 0)), 2)) AS cost
+            FROM mounting_trip_sites mts JOIN mounting_trips t ON t.id = mts.trip_id
+            WHERE t.approval_status = 'approved' AND t.paid_amount > 0";
     $p = [];
     if ($from) { $sql .= " AND t.trip_date >= ?"; $p[] = $from; }
     if ($to) { $sql .= " AND t.trip_date <= ?"; $p[] = $to; }
