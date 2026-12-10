@@ -412,6 +412,7 @@ function renderTrips() {
         let act = `<button class="fm-btn ghost sm" onclick="viewTrip(${t.id})" title="View"><i class="fas fa-eye"></i></button>`;
         if (!locked && PERM.edit) act += ` <button class="fm-btn ghost sm" onclick="openTrip(${t.id})" title="${PERM.admin ? 'Edit' : 'Edit (goes to admin for approval)'}"><i class="fas fa-pen"></i></button>`;
         if (PERM.admin && t.approval_status === 'pending_approval') act += ` <button class="fm-btn green sm" onclick="decide(${t.id},'approve')" title="Approve"><i class="fas fa-check"></i></button> <button class="fm-btn red sm" onclick="decide(${t.id},'reject')" title="Reject"><i class="fas fa-times"></i></button>`;
+        if (t.last_payment_number) act += ` <button class="fm-btn ghost sm" onclick="openShareModal('${esc(t.last_payment_number)}')" title="Send last payment (${esc(t.last_payment_number)}) details to contractor on WhatsApp / Email"><i class="fab fa-whatsapp" style="color:#16a34a"></i></button>`;
         if (t.approval_status === 'approved') act += ` <button class="fm-btn blue sm" onclick="openPayments(${t.id})" title="Payments"><i class="fas fa-rupee-sign"></i> ${t.payment_status === 'paid' ? 'Payments' : 'Pay'}</button>`;
         if (!locked && PERM.admin) act += ` <button class="fm-btn ghost sm" onclick="deleteTrip(${t.id})" title="Delete" style="color:#dc2626"><i class="fas fa-trash"></i></button>`;
         const apLabel = {pending_approval: 'Pending approval', approved: 'Approved', rejected: 'Rejected'}[t.approval_status];

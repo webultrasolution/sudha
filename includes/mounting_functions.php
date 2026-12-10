@@ -598,6 +598,8 @@ function listMountingTrips(PDO $pdo, array $f = []) {
     $stmt = $pdo->prepare("SELECT t.*,
                (SELECT GROUP_CONCAT(s.site_code ORDER BY mts.id SEPARATOR ', ') FROM mounting_trip_sites mts JOIN sites s ON s.id = mts.site_id WHERE mts.trip_id = t.id) AS site_codes,
                (SELECT COUNT(*) FROM mounting_trip_sites mts WHERE mts.trip_id = t.id) AS site_count,
+               (SELECT mp.payment_number FROM mounting_payments mp WHERE mp.trip_id = t.id AND mp.kind = 'payment' AND mp.status = 'active'
+                       AND mp.approval_status = 'approved' AND mp.payment_number IS NOT NULL ORDER BY mp.id DESC LIMIT 1) AS last_payment_number,
                (SELECT COALESCE(SUM(mp.amount), 0) FROM mounting_payments mp WHERE mp.trip_id = t.id AND mp.kind = 'payment' AND mp.status = 'active' AND mp.approval_status = 'pending_approval') AS pending_pay
         FROM mounting_trips t WHERE " . implode(' AND ', $where) . " ORDER BY t.trip_date DESC, t.id DESC");
     $stmt->execute($p);
