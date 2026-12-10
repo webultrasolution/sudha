@@ -249,9 +249,7 @@ $slides_data = $items->fetchAll();
             <div class="intro-divider"></div>
             <p>PREPARED FOR</p>
             <h2 style="font-size: 3rem; margin: 0; font-weight: 800;"><?php echo $proposal['client_name']; ?></h2>
-            <div style="margin-top: 60px; font-weight: 700; color: var(--slate); font-size: 1.1rem; text-transform: uppercase; letter-spacing: 2px;">
-                PROPOSAL #<?php echo $proposal['proposal_number']; ?> &bull; <?php echo date('F Y'); ?>
-            </div>
+            <div style="margin-top: 60px;"></div>
             <button class="control-btn primary" style="margin: 50px auto 0;" onclick="nextSlide()">
                 START VIEWING <i class="fas fa-play"></i>
             </button>
@@ -604,10 +602,6 @@ $slides_data = $items->fetchAll();
                 align: 'center', fontSize: 32, color: '0F172A', bold: true, fontFace: 'Arial' 
             });
             
-            intro.addText(`PROPOSAL #${proposalNumber} • ${currentDate}`, { 
-                x: 0, y: '75%', w: '100%', 
-                align: 'center', fontSize: 14, color: '64748B', fontFace: 'Arial' 
-            });
 
             // Asset Slides
             for (let idx = 0; idx < slidesData.length; idx++) {
