@@ -1756,8 +1756,9 @@ foreach ($items as $item) {
                     return 'You need to select a company!'
                 }
             }
-        }).then((result) => {
-            if (result.isConfirmed) {
+        }).then(async (result) => {
+            // Warn when the same traded site already has a vendor PO for an overlapping period
+            if (result.isConfirmed && await confirmPoOverlap({ booking_id: booking_id, vendor_id: vendor_id })) {
                 const selectedEntityId = result.value;
                 Swal.showLoading();
                 fetch('../../ajax/save_booking_po.php', {
@@ -2947,5 +2948,6 @@ function triggerDesktopWhatsAppShare(pdfBlob, pdfFileName, phoneFormatted, targe
 <!-- Include html2canvas & jsPDF for PDF rendering & WhatsApp/SMTP sharing -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="<?php echo BASE_URL; ?>assets/js/po_overlap.js?v=<?php echo filemtime(__DIR__ . '/../../assets/js/po_overlap.js'); ?>"></script>
 
 <?php include_once __DIR__ . '/../../includes/footer.php'; ?>

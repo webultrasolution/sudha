@@ -422,7 +422,7 @@ function recalcTotals() {
 // Recalc on tax type change
 document.getElementById('po_tax_type').addEventListener('change', recalcTotals);
 
-function generatePO() {
+async function generatePO() {
     const sites = getSelectedSites();
     if (sites.length === 0) {
         return Swal.fire('Error', 'Please select at least one site.', 'error');
@@ -444,6 +444,9 @@ function generatePO() {
     if (!remarks) {
         return Swal.fire('Required', 'Please enter Remarks for this PO.', 'warning');
     }
+
+    // Warn when the same traded site already has a vendor PO for an overlapping period
+    if (!(await confirmPoOverlap({ items: sites.map(s => ({ site_id: s.id, start_date: startDate, end_date: endDate })) }))) return;
 
     const btn = document.getElementById('btnGenerate');
     btn.disabled = true;
@@ -545,4 +548,5 @@ document.addEventListener('keydown', function (e) {
 });
 </script>
 
+<script src="<?php echo BASE_URL; ?>assets/js/po_overlap.js?v=<?php echo filemtime(__DIR__ . '/../../assets/js/po_overlap.js'); ?>"></script>
 <?php include_once __DIR__ . '/../../includes/footer.php'; ?>

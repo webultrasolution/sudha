@@ -202,7 +202,7 @@ function prepareReview() {
     document.getElementById('po-review-container').innerHTML = html;
 }
 
-function finalizePO() {
+async function finalizePO() {
     const btn = document.getElementById('confirm-po-btn');
     btn.disabled = true;
     btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Generating PO...';
@@ -213,6 +213,14 @@ function finalizePO() {
     
     if (!campaignId || !vendorId || !entityId) {
         Swal.fire('Error', 'Campaign, Vendor, and Billing Entity are required.', 'error');
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fas fa-check-circle"></i> Confirm & Generate PO';
+        return;
+    }
+
+    // Warn when the same traded site already has a vendor PO for an overlapping period
+    const overlapOk = await confirmPoOverlap({ campaign_id: campaignId, items: campaignSites.map(s => ({ site_id: s.id, start_date: s.start_date, end_date: s.end_date })) });
+    if (!overlapOk) {
         btn.disabled = false;
         btn.innerHTML = '<i class="fas fa-check-circle"></i> Confirm & Generate PO';
         return;
@@ -245,4 +253,5 @@ function finalizePO() {
 }
 </script>
 
+<script src="<?php echo BASE_URL; ?>assets/js/po_overlap.js?v=<?php echo filemtime(__DIR__ . '/../../assets/js/po_overlap.js'); ?>"></script>
 <?php include_once __DIR__ . '/../../includes/footer.php'; ?>
