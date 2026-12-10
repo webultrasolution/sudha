@@ -1078,6 +1078,18 @@ if ($canViewLandlords) {
                             <td>
                                 <a href="<?php echo BASE_URL; ?>modules/inventory/site_financials.php?id=<?php echo (int)$ts['id']; ?>&from_date=<?php echo $tsFrom; ?>&to_date=<?php echo $tsTo; ?>" style="font-weight: 700; color: #0f766e; text-decoration: none;"><?php echo htmlspecialchars($ts['site_code']); ?></a>
                                 <div style="font-size: 0.68rem; color: #64748b;"><?php echo htmlspecialchars($ts['name']); ?></div>
+                                <?php
+                                // Location line: the location text (when it says more than the name), then city and district
+                                $tsLoc = trim((string)($ts['location'] ?? ''));
+                                $tsPlace = array_values(array_unique(array_filter([trim((string)($ts['city'] ?? '')), trim((string)($ts['district'] ?? ''))]), SORT_REGULAR));
+                                if (count($tsPlace) === 2 && strcasecmp($tsPlace[0], $tsPlace[1]) === 0) array_pop($tsPlace);
+                                $tsParts = array_filter([strcasecmp($tsLoc, trim((string)$ts['name'])) === 0 ? '' : $tsLoc, implode(', ', $tsPlace)]);
+                                if ($tsParts): ?>
+                                <div style="font-size: 0.64rem; color: #94a3b8; margin-top: 2px;"><i class="fas fa-map-marker-alt" style="margin-right: 3px;"></i><?php echo htmlspecialchars(implode(' · ', $tsParts)); ?></div>
+                                <?php endif; ?>
+                                <?php if ($tsType === 'TA' && !empty($ts['vendor_name'])): ?>
+                                <div style="font-size: 0.64rem; color: #7c3aed; font-weight: 600; margin-top: 2px;"><i class="fas fa-handshake" style="margin-right: 3px;"></i>Co-vendor: <?php echo htmlspecialchars($ts['vendor_name']); ?></div>
+                                <?php endif; ?>
                             </td>
                             <td style="text-align: right; color: #64748b;"><?php echo formatCurrency($ts['revenue']); ?></td>
                             <td style="text-align: right; color: #64748b;"><?php echo formatCurrency($ts['cost']); ?></td>

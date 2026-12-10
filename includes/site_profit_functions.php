@@ -41,7 +41,7 @@ function siteBookingCostsWithoutPO(PDO $pdo, $from = null, $to = null, $siteId =
 
 function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = null, $q = '') {
     $range = ($from && $to);
-    $sites = $pdo->query("SELECT s.id, s.site_code, s.name, s.location, s.city, s.type, s.owner_type, s.width, s.height, s.sqft, p.name AS vendor_name
+    $sites = $pdo->query("SELECT s.id, s.site_code, s.name, s.location, s.city, s.district, s.type, s.owner_type, s.width, s.height, s.sqft, p.name AS vendor_name
                           FROM sites s LEFT JOIN partners p ON p.id = s.vendor_id")->fetchAll(PDO::FETCH_ASSOC);
     $rows = [];
     foreach ($sites as $s) {
