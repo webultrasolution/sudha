@@ -358,7 +358,7 @@ include_once __DIR__ . '/../../includes/header.php';
         <div class="card" style="padding: 0; overflow: hidden; border-radius: 8px; border: 1px solid #e2e8f0; box-shadow: 0 2px 4px rgba(0,0,0,0.02); margin: 0;">
             <div style="background: #f8fafc; padding: 0.65rem 1rem; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center;">
                 <h3 style="margin: 0; font-size: 0.85rem; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 0.5rem;"><i class="fas fa-shopping-cart" style="color: #ef4444;"></i> Expenses</h3>
-                <span style="background: #fee2e2; color: #991b1b; font-size: 0.6rem; font-weight: 700; padding: 2px 6px; border-radius: 8px;"><?php echo count($pos) + count($printing_pos); ?> POs<?php echo $landlordRent['rows'] ? ' · ' . count($landlordRent['rows']) . ' Rent' : ''; ?><?php echo $mountingRows ? ' · ' . count($mountingRows) . ' Mounting' : ''; ?></span>
+                <span style="background: #fee2e2; color: #991b1b; font-size: 0.6rem; font-weight: 700; padding: 2px 6px; border-radius: 8px;"><?php echo count($pos) + count($printing_pos); ?> POs<?php echo $bookingCostRows ? ' · ' . count($bookingCostRows) . ' No-PO cost' : ''; ?><?php echo $landlordRent['rows'] ? ' · ' . count($landlordRent['rows']) . ' Rent' : ''; ?><?php echo $mountingRows ? ' · ' . count($mountingRows) . ' Mounting' : ''; ?></span>
             </div>
             <div style="padding: 0.75rem; max-height: 350px; overflow-y: auto;">
                 <?php if (empty($pos) && empty($bookingCostRows) && empty($printing_pos) && empty($landlordRent['rows']) && empty($mountingRows)): ?>
