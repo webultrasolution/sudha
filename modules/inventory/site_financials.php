@@ -259,12 +259,23 @@ include_once __DIR__ . '/../../includes/header.php';
                     <h2 style="margin: 0; font-size: 1.1rem; font-weight: 800; letter-spacing: -0.01em;"><?php echo htmlspecialchars($site['name']); ?></h2>
                     <span style="background: rgba(255,255,255,0.15); padding: 1px 6px; border-radius: 8px; font-size: 0.65rem; font-weight: 700; border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(4px);"><?php echo $site['site_code']; ?></span>
                 </div>
-                <div style="color: #cbd5e1; font-size: 0.75rem; display: flex; gap: 1rem; font-weight: 600;">
-                    <span style="display: flex; align-items: center; gap: 4px;"><i class="fas fa-map-marker-alt" style="color: #0ea5e9;"></i> <?php echo $site['city']; ?></span>
+                <?php
+                // Location text (when it says more than the site name), then city and district
+                $hdrLoc = trim((string)($site['location'] ?? ''));
+                $hdrCity = trim((string)($site['city'] ?? ''));
+                $hdrDist = trim((string)($site['district'] ?? ''));
+                $hdrParts = array_filter([
+                    strcasecmp($hdrLoc, trim((string)$site['name'])) === 0 ? '' : $hdrLoc,
+                    $hdrCity,
+                    strcasecmp($hdrDist, $hdrCity) === 0 ? '' : ($hdrDist !== '' ? $hdrDist . ' (Dist.)' : ''),
+                ]);
+                ?>
+                <div style="color: #cbd5e1; font-size: 0.75rem; display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; font-weight: 600;">
+                    <span style="display: flex; align-items: center; gap: 4px;"><i class="fas fa-map-marker-alt" style="color: #0ea5e9;"></i> <?php echo htmlspecialchars(implode(', ', $hdrParts) ?: '-'); ?></span>
                     <span style="display: flex; align-items: center; gap: 4px;"><i class="fas fa-expand" style="color: #8b5cf6;"></i> <?php echo $site['width']; ?>' x <?php echo $site['height']; ?>'</span>
                     <span style="display: flex; align-items: center; gap: 4px;"><i class="fas fa-tag" style="color: #f59e0b;"></i> <?php echo $site['type']; ?> (<?php echo $site['light_type']; ?>)</span>
                     <?php if($site['owner_type'] === 'TA' && $site['vendor_name']): ?>
-                        <span style="display: flex; align-items: center; gap: 4px;"><i class="fas fa-handshake" style="color: #10b981;"></i> Vendor: <?php echo htmlspecialchars($site['vendor_name']); ?></span>
+                        <span style="display: flex; align-items: center; gap: 4px;"><i class="fas fa-handshake" style="color: #10b981;"></i> Co-vendor: <?php echo htmlspecialchars($site['vendor_name']); ?></span>
                     <?php endif; ?>
                 </div>
             </div>
