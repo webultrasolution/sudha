@@ -142,7 +142,7 @@ try {
     } else {
         // Vendor Logic
         $poSql = "
-            SELECT po.id, po.vendor_invoice_date as date, CONVERT(po.po_number USING utf8mb4) COLLATE utf8mb4_unicode_ci as ref, 
+            SELECT po.id, COALESCE(po.vendor_invoice_date, po.po_date) as date, CONVERT(po.po_number USING utf8mb4) COLLATE utf8mb4_unicode_ci as ref, 
                    CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci as remark,
                    CASE 
                        WHEN COALESCE(po.total_amount, 0) > 0 THEN ROUND(po.vendor_invoice_amount * (po.po_amount / po.total_amount), 2)
@@ -183,7 +183,7 @@ try {
 
         // Vendor printing rates
         $prSql = "
-            SELECT MIN(r.id) as id, DATE(MIN(r.created_at)) as date, 
+            SELECT MIN(r.id) as id, COALESCE(MAX(r.vendor_invoice_date), DATE(MIN(r.created_at))) as date, 
                    COALESCE(CONVERT(r.po_number USING utf8mb4) COLLATE utf8mb4_unicode_ci, CONVERT(CONCAT('RATE-', MIN(r.id)) USING utf8mb4) COLLATE utf8mb4_unicode_ci) as ref,
                    CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci as remark,
                    SUM(r.rate_per_sqft * COALESCE(s.width, 0) * COALESCE(s.height, 0)) as base_amt,

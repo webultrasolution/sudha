@@ -8,11 +8,18 @@ include_once __DIR__ . '/includes/outstanding_functions.php';
  * Ledger statements for every vendor that has bills or payments (cached per request).
  * Each row: id, name, billed, received, net_outstanding.
  */
-function dashboardVendorStatements($pdo, $entityId) {
+function dashboardVendorStatements($pdo, $entityId, $pType = 'vendor') {
     static $cache = [];
-    $key = (string)$entityId;
+    $key = $pType . ':' . (string)$entityId;
     if (isset($cache[$key])) return $cache[$key];
-    $vendors = $pdo->query("
+    $vendors = $pdo->query($pType === 'client' ? "
+        SELECT p.id, p.name FROM partners p
+        WHERE p.type = 'client' AND (
+            EXISTS (SELECT 1 FROM bookings b JOIN invoices i ON i.booking_id = b.id WHERE b.client_id = p.id AND i.approval_status = 'approved')
+            OR EXISTS (SELECT 1 FROM client_printing_rates r WHERE r.client_id = p.id AND r.is_final_invoice = 1)
+            OR EXISTS (SELECT 1 FROM client_mounting_rates m WHERE m.client_id = p.id AND m.is_final_invoice = 1)
+            OR EXISTS (SELECT 1 FROM payments pay WHERE pay.partner_id = p.id AND pay.type = 'receivable'))
+    " : "
         SELECT p.id, p.name FROM partners p
         WHERE p.type = 'vendor' AND (
             EXISTS (SELECT 1 FROM purchase_orders po WHERE po.vendor_id = p.id AND po.approval_status = 'approved')
@@ -21,7 +28,7 @@ function dashboardVendorStatements($pdo, $entityId) {
     ")->fetchAll(PDO::FETCH_ASSOC);
     $rows = [];
     foreach ($vendors as $v) {
-        $st = getOutstandingStatement($pdo, (int)$v['id'], 'vendor', $entityId ?: null, 0);
+        $st = getOutstandingStatement($pdo, (int)$v['id'], $pType, $entityId ?: null, 0);
         $rows[] = ['id' => (int)$v['id'], 'name' => $v['name'], 'billed' => (float)$st['billed'],
                    'received' => (float)$st['received'], 'net_outstanding' => (float)$st['net_outstanding']];
     }
@@ -358,9 +365,14 @@ if ($canViewFinancials) {
     $chartCollection = json_encode($collectionList);
 
     // Outstanding A/R and A/P totals (all time)
-    $totalInvoicedAmount = (float)$pdo->query("SELECT SUM(total_amount) FROM invoices WHERE type = 'tax' AND approval_status = 'approved' $entityCondInv")->fetchColumn() ?: 0;
-    $totalCollectedAmount = (float)$pdo->query("SELECT SUM(amount) FROM payments WHERE type = 'receivable' AND approval_status = 'approved' $entityCondPay")->fetchColumn() ?: 0;
-    $outstandingReceivables = max(0, $totalInvoicedAmount - $totalCollectedAmount);
+    // A/R = sum of each client's ledger outstanding (tax + printing + mounting invoices less approved receipts),
+    // so it matches the client ledgers and carries dues across financial years. One client's advance does not
+    // reduce another client's dues.
+    $outstandingReceivables = 0.0;
+    foreach (dashboardVendorStatements($pdo, $activeEntityId, 'client') as $cs) {
+        $outstandingReceivables += max(0, $cs['net_outstanding']);
+    }
+    $outstandingReceivables = round($outstandingReceivables, 2);
 
     // A/P = sum of each vendor's ledger outstanding (approved POs with approved vendor invoice + approved printing bills,
     // minus approved payments), so it matches modules/financials/partner_ledger.php. A vendor's advance does not
@@ -434,39 +446,20 @@ if ($canViewFinancials) {
     $entityCondPayAlias = $activeEntityId ? " AND pay.entity_id = $activeEntityId" : "";
     $entityCondPOAlias  = $activeEntityId ? " AND po.entity_id = $activeEntityId" : "";
 
-    $clientReceivablesRaw = $pdo->query("
-        SELECT p.id, p.name,
-            COALESCE((
-                SELECT SUM(i.total_amount) 
-                FROM invoices i 
-                JOIN bookings b ON i.booking_id = b.id
-                WHERE b.client_id = p.id 
-                  AND i.type = 'tax' AND i.approval_status = 'approved'
-                  $entityCondInvAlias
-            ), 0) as total_invoiced,
-            COALESCE((
-                SELECT SUM(pay.amount) 
-                FROM payments pay 
-                WHERE pay.partner_id = p.id 
-                  AND pay.type = 'receivable' AND pay.approval_status = 'approved'
-                  $entityCondPayAlias
-            ), 0) as total_paid
-        FROM partners p
-        WHERE p.type = 'client'
-        HAVING (total_invoiced - total_paid) > 0
-        ORDER BY (total_invoiced - total_paid) DESC
-        LIMIT 5
-    ")->fetchAll();
-
+    // Client Receivables (Top 5) - same figures as each client's ledger
     $clientReceivables = [];
-    foreach ($clientReceivablesRaw as $cr) {
-        $clientReceivables[] = [
-            'name' => $cr['name'],
-            'total_invoiced' => (float)$cr['total_invoiced'],
-            'total_paid' => (float)$cr['total_paid'],
-            'balance_due' => (float)$cr['total_invoiced'] - (float)$cr['total_paid']
-        ];
+    foreach (dashboardVendorStatements($pdo, $activeEntityId, 'client') as $cs) {
+        if ($cs['net_outstanding'] > 0.009) {
+            $clientReceivables[] = [
+                'name' => $cs['name'],
+                'total_invoiced' => $cs['billed'],
+                'total_paid' => $cs['received'],
+                'balance_due' => $cs['net_outstanding'],
+            ];
+        }
     }
+    usort($clientReceivables, fn($a, $b) => $b['balance_due'] <=> $a['balance_due']);
+    $clientReceivables = array_slice($clientReceivables, 0, 5);
 
     // Vendor Payables List (Top 5 Outstanding Payables) - same figures as each vendor's ledger
     $vendorPayables = [];

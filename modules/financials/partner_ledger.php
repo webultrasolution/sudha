@@ -70,7 +70,7 @@ if ($pType == 'client') {
 
     // 2. Fetch Invoices
     $stmtInv = $pdo->prepare("
-          SELECT i.id, CONVERT('invoice' USING utf8mb4) COLLATE utf8mb4_unicode_ci as type, i.created_at as date, CONVERT(i.invoice_number USING utf8mb4) COLLATE utf8mb4_unicode_ci as ref,
+          SELECT i.id, CONVERT('invoice' USING utf8mb4) COLLATE utf8mb4_unicode_ci as type, COALESCE(i.invoice_date, DATE(i.created_at)) as date, CONVERT(i.invoice_number USING utf8mb4) COLLATE utf8mb4_unicode_ci as ref,
                  CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci as remark,
                  i.sub_total as base_amt, (i.cgst + i.sgst + i.igst) as tax_amount, i.total_amount as total_amt,
                  i.total_amount as debit, 0 as credit, CONVERT('Billed' USING utf8mb4) COLLATE utf8mb4_unicode_ci as status, CONVERT(i.approval_status USING utf8mb4) COLLATE utf8mb4_unicode_ci as approval_status,
@@ -148,7 +148,7 @@ if ($pType == 'client') {
 } else {
     // Vendor Logic
     $stmtPO = $pdo->prepare("
-        SELECT po.id, CONVERT('po' USING utf8mb4) COLLATE utf8mb4_unicode_ci as type, po.po_date as date, CONVERT(po.po_number USING utf8mb4) COLLATE utf8mb4_unicode_ci as ref, 
+        SELECT po.id, CONVERT('po' USING utf8mb4) COLLATE utf8mb4_unicode_ci as type, COALESCE(po.vendor_invoice_date, po.po_date) as date, CONVERT(po.po_number USING utf8mb4) COLLATE utf8mb4_unicode_ci as ref, 
                po.po_amount as base_amt, (COALESCE(po.cgst_amount,0) + COALESCE(po.sgst_amount,0) + COALESCE(po.igst_amount,0)) as tax_amount, 
                COALESCE(NULLIF(po.total_amount, 0), po.po_amount + COALESCE(po.cgst_amount,0) + COALESCE(po.sgst_amount,0) + COALESCE(po.igst_amount,0)) as total_amt, 
                COALESCE(NULLIF(po.total_amount, 0), po.po_amount + COALESCE(po.cgst_amount,0) + COALESCE(po.sgst_amount,0) + COALESCE(po.igst_amount,0)) as debit, 
@@ -166,7 +166,7 @@ if ($pType == 'client') {
         
         UNION ALL
         
-        SELECT MIN(r.id) as id, CONVERT('po' USING utf8mb4) COLLATE utf8mb4_unicode_ci as type, DATE(MIN(r.created_at)) as date, 
+        SELECT MIN(r.id) as id, CONVERT('po' USING utf8mb4) COLLATE utf8mb4_unicode_ci as type, COALESCE(MAX(r.vendor_invoice_date), DATE(MIN(r.created_at))) as date, 
                COALESCE(CONVERT(r.po_number USING utf8mb4) COLLATE utf8mb4_unicode_ci, CONVERT(CONCAT('RATE-', MIN(r.id)) USING utf8mb4) COLLATE utf8mb4_unicode_ci) as ref,
                SUM(r.rate_per_sqft * COALESCE(s.width, 0) * COALESCE(s.height, 0)) as base_amt,
                0 as tax_amount,
