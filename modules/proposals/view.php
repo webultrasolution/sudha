@@ -527,7 +527,9 @@ html, body { overflow-x: visible !important; }
     <table class="table" style="font-size: 0.75rem; white-space: nowrap;">
         <thead style="background: #f8fafc;">
             <tr>
+                <?php if (canEdit('proposals')): ?>
                 <th style="width: 30px;"></th>
+                <?php endif; ?>
                 <th style="width: 30px;"><input type="checkbox" id="selectAll" checked style="cursor: pointer;" <?php echo !canEdit('proposals') ? 'disabled' : ''; ?>></th>
                 <th>Asset Details</th>
                 <th>City / Code</th>
@@ -544,8 +546,10 @@ html, body { overflow-x: visible !important; }
                  $idx = $sr;
                  $sr++;
              ?>
-             <tr class="draggable-row" draggable="true" data-item-id="<?php echo $item['id']; ?>">
+             <tr class="draggable-row" draggable="<?php echo canEdit('proposals') ? 'true' : 'false'; ?>" data-item-id="<?php echo $item['id']; ?>">
+                 <?php if (canEdit('proposals')): ?>
                  <td style="vertical-align: middle; text-align: center; cursor: move; color: #cbd5e1;"><i class="fas fa-grip-vertical"></i></td>
+                 <?php endif; ?>
                  <td><input type="checkbox" class="item-checkbox" value="<?php echo $item['id']; ?>" data-site-id="<?php echo $item['site_id']; ?>" data-idx="<?php echo $idx; ?>" checked style="cursor: pointer;" <?php echo !canEdit('proposals') ? 'disabled' : ''; ?>></td>
                 <td>
                     <div style="display: flex; align-items: center;">
@@ -625,7 +629,7 @@ html, body { overflow-x: visible !important; }
         </tbody>
         <tfoot>
             <tr style="background: #f8fafc; font-weight: 800; border-top: 2px solid #e2e8f0;">
-                <td></td>
+                <?php if (canEdit('proposals')): ?><td></td><?php endif; ?>
                 <td></td>
                 <td style="color: #0f172a; font-size: 0.85rem; font-weight: 800;">Total</td>
                 <td></td>
@@ -669,6 +673,12 @@ html, body { overflow-x: visible !important; }
     <button type="button" onclick="quickCopyFormattedDetails()" style="background: rgba(255,255,255,0.15); color: white; border: 1px solid rgba(255,255,255,0.25); padding: 0.55rem 1rem; border-radius: 30px; font-weight: 600; font-size: 0.85rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; transition: background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.25)'" onmouseout="this.style.background='rgba(255,255,255,0.15)'">
         <i class="fas fa-copy"></i> Copy Text
     </button>
+
+    <?php if (canEdit('proposals')): ?>
+    <button type="button" onclick="openMoveSelectedModal()" style="background: #6366f1; color: white; border: none; padding: 0.55rem 1.05rem; border-radius: 30px; font-weight: 700; font-size: 0.85rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; transition: background 0.2s;" onmouseover="this.style.background='#4f46e5'" onmouseout="this.style.background='#6366f1'" title="Move selected sites in plan order">
+        <i class="fas fa-arrows-alt-v"></i> Move to…
+    </button>
+    <?php endif; ?>
     
     <button type="button" onclick="clearSiteSelection()" style="background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 0.85rem; font-weight: 600; padding: 0 0.25rem;" onmouseover="this.style.color='white'" onmouseout="this.style.color='#94a3b8'" title="Deselect All">
         <i class="fas fa-times"></i>
@@ -862,6 +872,7 @@ html, body { overflow-x: visible !important; }
     </div>
 </div>
 
+<script src="<?php echo BASE_URL; ?>assets/js/wa_share.js?v=<?php echo filemtime(__DIR__ . '/../../assets/js/wa_share.js'); ?>"></script>
 <script>
 const pendingChanges = {};
 
@@ -1249,24 +1260,28 @@ async function copyStampedImageToClipboard(idx) {
     }
 }
 
-async function shareWithImagesWebShare() {
+// Same Web / App-Mobile / Download popup as the PO share (assets/js/wa_share.js)
+function shareWithImagesWebShare() {
     const selected = getSelectedSitesData();
     const sitesToUse = selected.length > 0 ? selected : proposalSitesData;
-    
     const validSites = sitesToUse.filter(s => s.photo);
     if (validSites.length === 0) {
         Swal.fire('No Photos', 'Proposal sites do not have photos to share.', 'warning');
         return;
     }
-    
-    Swal.fire({
-        title: 'Preparing Stamped Photos...',
-        html: `Generating high-resolution stamped cards for <b>${validSites.length}</b> site(s)...`,
-        allowOutsideClick: false,
-        didOpen: () => { Swal.showLoading(); }
+    waSharePopup({
+        title: 'Share Stamped Photos via WhatsApp',
+        phone: <?php echo json_encode(preg_replace('/[^0-9]/', '', (string)($p['client_phone'] ?? ''))); ?>,
+        phoneLabel: 'Client WhatsApp Number',
+        fileLabel: `${validSites.length} stamped photo card${validSites.length === 1 ? '' : 's'}`,
+        subtitle: <?php echo json_encode(($p['proposal_number'] ?? '') . ' • ' . ($p['client_name'] ?? '')); ?> + ' • Ready for WhatsApp',
+        kind: 'image',
+        getFiles: () => buildStampedCardFiles(validSites),
+        download: async () => downloadSelectedPhotosZip(true)
     });
-    
-    try {
+}
+
+async function buildStampedCardFiles(validSites) {
         const filesArray = [];
         const batchSize = 6;
         for (let i = 0; i < validSites.length; i += batchSize) {
@@ -1290,41 +1305,7 @@ async function shareWithImagesWebShare() {
         if (filesArray.length === 0) {
             throw new Error('Could not generate any photo cards.');
         }
-        
-        Swal.fire({
-            icon: 'success',
-            title: 'Photos Ready to Share!',
-            html: `Prepared <strong>${filesArray.length}</strong> stamped photo cards for WhatsApp.<br><br>Click the button below to send:`,
-            confirmButtonText: '<i class="fab fa-whatsapp"></i> Share on WhatsApp Now',
-            confirmButtonColor: '#25D366',
-            showCancelButton: true,
-            cancelButtonText: '<i class="fas fa-id-card"></i> Download ZIP',
-            cancelButtonColor: '#0284c7',
-            showCloseButton: true
-        }).then(async (result) => {
-            if (result.isConfirmed) {
-                if (navigator.canShare && navigator.canShare({ files: filesArray })) {
-                    try {
-                        await navigator.share({
-                            files: filesArray
-                        });
-                    } catch(shareErr) {
-                        if (shareErr.name !== 'AbortError') {
-                            downloadSelectedPhotosZip(true);
-                        }
-                    }
-                } else {
-                    downloadSelectedPhotosZip(true);
-                }
-            } else if (result.dismiss === Swal.DismissReason.cancel) {
-                downloadSelectedPhotosZip(true);
-            }
-        });
-    } catch (err) {
-        if (err.name !== 'AbortError') {
-            Swal.fire('Sharing Failed', err.message || 'Could not complete sharing.', 'error');
-        }
-    }
+        return filesArray;
 }
 
 function quickCopyFormattedDetails() {
@@ -2346,61 +2327,36 @@ function editSiteName(itemId, currentName) {
     });
 }
 
-// Native HTML5 Drag and Drop row reordering script
-document.addEventListener('DOMContentLoaded', () => {
-    const tableBody = document.querySelector('.table tbody');
-    if (!tableBody) return;
+// Native HTML5 Drag and Drop row reordering script (multi-drag + single-drag)
+(function () {
+    const canEditProposal = <?php echo canEdit('proposals') ? 'true' : 'false'; ?>;
+    const proposalId = <?php echo intval($id); ?>;
 
-    let dragRow = null;
+    const style = document.createElement('style');
+    style.textContent = `
+        .drag-drop-before td { border-top: 3px solid #6366f1 !important; }
+        .drag-drop-after td { border-bottom: 3px solid #6366f1 !important; }
+    `;
+    document.head.appendChild(style);
 
-    tableBody.addEventListener('dragstart', (e) => {
-        const row = e.target.closest('.draggable-row');
-        if (!row) return;
-        dragRow = row;
-        row.style.opacity = '0.4';
-        row.style.background = '#f1f5f9';
-    });
+    function getTableBody() {
+        return document.querySelector('.table tbody');
+    }
 
-    tableBody.addEventListener('dragend', (e) => {
-        const row = e.target.closest('.draggable-row');
-        if (!row) return;
-        row.style.opacity = '';
-        row.style.background = '';
-        dragRow = null;
-        
-        // Save the new order
-        saveNewRowOrder();
-    });
-
-    tableBody.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        const row = e.target.closest('.draggable-row');
-        if (!row || row === dragRow) return;
-
-        const bounding = row.getBoundingClientRect();
-        const offset = bounding.y + (bounding.height / 2);
-        if (e.clientY - offset > 0) {
-            row.after(dragRow);
-        } else {
-            row.before(dragRow);
-        }
-    });
-
-    function saveNewRowOrder() {
+    window.saveNewRowOrder = function () {
+        const tableBody = getTableBody();
+        if (!tableBody) return;
         const rows = tableBody.querySelectorAll('.draggable-row');
         const itemIds = [];
         rows.forEach(r => {
-            if (r.dataset.itemId) {
-                itemIds.push(r.dataset.itemId);
-            }
+            if (r.dataset.itemId) itemIds.push(r.dataset.itemId);
         });
-
         if (itemIds.length === 0) return;
 
         fetch('../../ajax/update_proposal_item_order.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ item_ids: itemIds })
+            body: JSON.stringify({ proposal_id: proposalId, item_ids: itemIds })
         })
         .then(r => r.json())
         .then(res => {
@@ -2416,14 +2372,209 @@ document.addEventListener('DOMContentLoaded', () => {
                     title: 'Sequence updated'
                 });
             } else {
-                Swal.fire('Error', res.message || 'Failed to update order', 'error');
+                Swal.fire('Error', res.message || 'Failed to update order', 'error')
+                    .then(() => location.reload());
             }
         })
         .catch(err => {
             console.error('Order reorder failed:', err);
+            Swal.fire('Error', 'Could not save order. Reloading page.', 'error')
+                .then(() => location.reload());
         });
-    }
-});
+    };
+
+    window.openMoveSelectedModal = function () {
+        if (!canEditProposal) return;
+        const tableBody = getTableBody();
+        if (!tableBody) return;
+        const allRows = Array.from(tableBody.querySelectorAll('.draggable-row'));
+        const selectedRows = allRows.filter(r => r.querySelector('.item-checkbox')?.checked);
+
+        if (selectedRows.length === 0) {
+            Swal.fire({ icon: 'warning', title: 'No sites selected', text: 'Please select at least one site to move.' });
+            return;
+        }
+        if (selectedRows.length === allRows.length) {
+            Swal.fire({
+                icon: 'info',
+                title: 'Select only the sites you want to move',
+                text: 'All sites are currently selected. Untick the sites that should stay in place.'
+            });
+            return;
+        }
+
+        const remaining = allRows.filter(r => !selectedRows.includes(r));
+        const remainingPositions = remaining.map(r => allRows.indexOf(r) + 1);
+        const minRem = remainingPositions[0];
+        const maxTotal = allRows.length;
+
+        Swal.fire({
+            title: `<span style="font-size:17px;font-weight:800;color:#0f172a;">Move ${selectedRows.length} selected site${selectedRows.length > 1 ? 's' : ''} to:</span>`,
+            html: `
+                <div style="text-align:left; font-size:13.5px; color:#334155; display:flex; flex-direction:column; gap:10px; padding:4px 0;">
+                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer; padding:8px 10px; border:1px solid #e2e8f0; border-radius:8px;">
+                        <input type="radio" name="movePosOption" value="top" checked style="accent-color:#6366f1;">
+                        <strong>Top</strong> <span style="color:#64748b; font-size:12px;">(first in plan)</span>
+                    </label>
+                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer; padding:8px 10px; border:1px solid #e2e8f0; border-radius:8px;">
+                        <input type="radio" name="movePosOption" value="bottom" style="accent-color:#6366f1;">
+                        <strong>Bottom</strong> <span style="color:#64748b; font-size:12px;">(last in plan)</span>
+                    </label>
+                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer; padding:8px 10px; border:1px solid #e2e8f0; border-radius:8px; flex-wrap:wrap;">
+                        <input type="radio" name="movePosOption" value="after" style="accent-color:#6366f1;">
+                        <strong>After site #</strong>
+                        <input type="number" id="moveAfterSiteNum" min="1" max="${maxTotal}" value="${minRem}"
+                            onfocus="document.querySelector('input[name=movePosOption][value=after]').checked=true;"
+                            oninput="document.querySelector('input[name=movePosOption][value=after]').checked=true;"
+                            style="width:76px; padding:4px 8px; border:1px solid #cbd5e1; border-radius:6px; font-weight:700;">
+                        <span style="color:#64748b; font-size:12px;">(1–${maxTotal})</span>
+                    </label>
+                </div>
+            `,
+            width: '420px',
+            showCancelButton: true,
+            confirmButtonColor: '#6366f1',
+            cancelButtonColor: '#64748b',
+            confirmButtonText: 'Move Sites',
+            preConfirm: () => {
+                const mode = document.querySelector('input[name="movePosOption"]:checked')?.value || 'top';
+                if (mode === 'after') {
+                    const num = parseInt(document.getElementById('moveAfterSiteNum').value, 10);
+                    if (isNaN(num) || num < 1 || num > maxTotal) {
+                        Swal.showValidationMessage(`Please enter a site number between 1 and ${maxTotal}.`);
+                        return false;
+                    }
+                    return { mode, afterNum: num };
+                }
+                return { mode };
+            }
+        }).then(result => {
+            if (!result.isConfirmed || !result.value) return;
+            const { mode, afterNum } = result.value;
+            if (mode === 'top') {
+                selectedRows.forEach(r => remaining[0].before(r));
+            } else if (mode === 'bottom') {
+                selectedRows.forEach(r => tableBody.appendChild(r));
+            } else if (mode === 'after') {
+                let anchor = null;
+                for (const r of remaining) {
+                    const curNum = allRows.indexOf(r) + 1;
+                    if (curNum <= afterNum) anchor = r;
+                }
+                if (anchor) {
+                    for (let i = selectedRows.length - 1; i >= 0; i--) {
+                        anchor.after(selectedRows[i]);
+                    }
+                } else {
+                    selectedRows.forEach(r => remaining[0].before(r));
+                }
+            }
+            window.saveNewRowOrder();
+        });
+    };
+
+    document.addEventListener('DOMContentLoaded', () => {
+        if (!canEditProposal) return;
+        const tableBody = getTableBody();
+        if (!tableBody) return;
+
+        const badge = document.createElement('div');
+        badge.id = 'dragGroupBadge';
+        badge.style.cssText = 'position:fixed; pointer-events:none; z-index:9999; background:#4f46e5; color:#fff; font-size:12px; font-weight:700; padding:4px 10px; border-radius:999px; box-shadow:0 4px 12px rgba(79,70,229,0.4); display:none;';
+        document.body.appendChild(badge);
+
+        let dragGroup = [];
+        let dropTarget = null;
+        let dropPos = 'before';
+        let didDrop = false;
+
+        function clearIndicators() {
+            tableBody.querySelectorAll('.drag-drop-before, .drag-drop-after').forEach(el => {
+                el.classList.remove('drag-drop-before', 'drag-drop-after');
+            });
+        }
+
+        function resetDragState() {
+            dragGroup.forEach(r => {
+                r.style.opacity = '';
+                r.style.background = '';
+            });
+            clearIndicators();
+            badge.style.display = 'none';
+            dragGroup = [];
+            dropTarget = null;
+            didDrop = false;
+        }
+
+        tableBody.addEventListener('dragstart', (e) => {
+            const row = e.target.closest('.draggable-row');
+            if (!row) return;
+            const allRows = Array.from(tableBody.querySelectorAll('.draggable-row'));
+            const checkedRows = allRows.filter(r => r.querySelector('.item-checkbox')?.checked);
+            const isRowChecked = !!row.querySelector('.item-checkbox')?.checked;
+
+            if (isRowChecked && checkedRows.length > 0 && checkedRows.length < allRows.length) {
+                dragGroup = checkedRows;
+            } else {
+                dragGroup = [row];
+            }
+
+            dragGroup.forEach(r => {
+                r.style.opacity = '0.4';
+                r.style.background = '#f1f5f9';
+            });
+
+            if (dragGroup.length > 1) {
+                badge.textContent = `Moving ${dragGroup.length} sites`;
+                badge.style.left = (e.clientX + 14) + 'px';
+                badge.style.top = (e.clientY + 14) + 'px';
+                badge.style.display = 'block';
+            }
+        });
+
+        tableBody.addEventListener('dragover', (e) => {
+            if (dragGroup.length === 0) return;
+            e.preventDefault();
+            if (dragGroup.length > 1 && badge.style.display === 'block') {
+                badge.style.left = (e.clientX + 14) + 'px';
+                badge.style.top = (e.clientY + 14) + 'px';
+            }
+            const row = e.target.closest('.draggable-row');
+            clearIndicators();
+            if (!row || dragGroup.includes(row)) {
+                dropTarget = null;
+                return;
+            }
+            const bounding = row.getBoundingClientRect();
+            dropPos = (e.clientY > bounding.y + (bounding.height / 2)) ? 'after' : 'before';
+            dropTarget = row;
+            row.classList.add(dropPos === 'before' ? 'drag-drop-before' : 'drag-drop-after');
+        });
+
+        tableBody.addEventListener('drop', (e) => {
+            if (dragGroup.length === 0) return;
+            e.preventDefault();
+            if (dropTarget && !dragGroup.includes(dropTarget)) {
+                if (dropPos === 'before') {
+                    dragGroup.forEach(r => dropTarget.before(r));
+                } else {
+                    for (let i = dragGroup.length - 1; i >= 0; i--) {
+                        dropTarget.after(dragGroup[i]);
+                    }
+                }
+                didDrop = true;
+            }
+        });
+
+        tableBody.addEventListener('dragend', () => {
+            const shouldSave = didDrop;
+            resetDragState();
+            if (shouldSave) {
+                window.saveNewRowOrder();
+            }
+        });
+    });
+})();
 
 function editCampaignName() {
     Swal.fire({
