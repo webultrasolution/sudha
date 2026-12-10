@@ -1034,7 +1034,7 @@ if ($canViewLandlords) {
     </div>
     <?php endif; ?>
 
-    <!-- Row 3b: Top 10 own (HA) and traded (TA) sites by profit (margin = profit / revenue), selected FY -->
+    <!-- Row 3b: Top 10 own (HA) and traded (TA) sites by profit-on-cost margin, selected FY -->
     <?php if ($canViewFinancials):
         include_once __DIR__ . '/includes/site_profit_functions.php';
         $tsFrom = $fyStartDateStr; $tsTo = $fyEndDateStr;
@@ -1042,6 +1042,7 @@ if ($canViewLandlords) {
             'HA' => ['title' => 'Top 10 Own Sites (HA)', 'rows' => getTopSites($pdo, 'HA', 10, $tsFrom, $tsTo)],
             'TA' => ['title' => 'Top 10 Traded Sites (TA)', 'rows' => getTopSites($pdo, 'TA', 10, $tsFrom, $tsTo)],
         ];
+        $tsThumbs = siteThumbs($pdo, array_merge(array_column($topSiteGroups['HA']['rows'], 'id'), array_column($topSiteGroups['TA']['rows'], 'id')));
     ?>
     <div class="details-row" style="grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); margin-bottom: 1.5rem;">
         <?php foreach ($topSiteGroups as $tsType => $tsGroup): ?>
@@ -1049,7 +1050,7 @@ if ($canViewLandlords) {
             <div class="box-header" style="display: flex; justify-content: space-between; align-items: center;">
                 <div>
                     <h4 style="margin: 0;"><?php echo $tsGroup['title']; ?></h4>
-                    <span style="font-size: 0.65rem; color: #64748b; font-weight: 600;">Highest profit first · Margin = profit ÷ revenue · FY <?php echo htmlspecialchars($selectedFY); ?></span>
+                    <span style="font-size: 0.65rem; color: #64748b; font-weight: 600;">Margin = profit ÷ site cost, highest first · FY <?php echo htmlspecialchars($selectedFY); ?></span>
                 </div>
                 <a href="<?php echo BASE_URL; ?>modules/financials/site_profitability.php?owner=<?php echo $tsType; ?>&period=custom&from=<?php echo $tsFrom; ?>&to=<?php echo $tsTo; ?>" style="font-size: 0.7rem; font-weight: 700; color: #0f766e; text-decoration: none;">View all &rarr;</a>
             </div>
@@ -1067,11 +1068,21 @@ if ($canViewLandlords) {
                 <tbody>
                     <?php if (empty($tsGroup['rows'])): ?>
                         <tr><td colspan="6" style="text-align: center; color: #94a3b8; padding: 20px;">No site activity in this FY.</td></tr>
-                    <?php else: foreach ($tsGroup['rows'] as $tsI => $ts): $tsPos = $ts['profit'] >= 0; ?>
+                    <?php else: foreach ($tsGroup['rows'] as $tsI => $ts): $tsPos = $ts['profit'] >= 0;
+                        $tsUrl = BASE_URL . 'modules/inventory/site_financials.php?id=' . (int)$ts['id'] . '&from_date=' . $tsFrom . '&to_date=' . $tsTo; ?>
                         <tr>
                             <td style="font-weight: 800; color: #64748b;"><?php echo $tsI + 1; ?></td>
                             <td>
-                                <a href="<?php echo BASE_URL; ?>modules/inventory/site_financials.php?id=<?php echo (int)$ts['id']; ?>&from_date=<?php echo $tsFrom; ?>&to_date=<?php echo $tsTo; ?>" style="font-weight: 700; color: #0f766e; text-decoration: none;"><?php echo htmlspecialchars($ts['site_code']); ?></a>
+                              <div style="display: flex; gap: 10px; align-items: flex-start;">
+                                <a href="<?php echo htmlspecialchars($tsUrl); ?>" title="Open site P&amp;L" style="flex: 0 0 auto;">
+                                    <?php if (!empty($tsThumbs[$ts['id']])): ?>
+                                    <img src="<?php echo htmlspecialchars($tsThumbs[$ts['id']]); ?>" alt="" loading="lazy" style="width: 64px; height: 46px; object-fit: cover; border-radius: 6px; border: 1px solid #e2e8f0; display: block;">
+                                    <?php else: ?>
+                                    <span style="width: 64px; height: 46px; border-radius: 6px; background: #f1f5f9; color: #cbd5e1; display: flex; align-items: center; justify-content: center;"><i class="fas fa-image"></i></span>
+                                    <?php endif; ?>
+                                </a>
+                                <div>
+                                <a href="<?php echo htmlspecialchars($tsUrl); ?>" style="font-weight: 700; color: #0f766e; text-decoration: none;"><?php echo htmlspecialchars($ts['site_code']); ?></a>
                                 <div style="font-size: 0.68rem; color: #64748b;"><?php echo htmlspecialchars($ts['name']); ?></div>
                                 <?php
                                 // Location line: the location text (when it says more than the name), then city and district
@@ -1085,11 +1096,13 @@ if ($canViewLandlords) {
                                 <?php if ($tsType === 'TA' && !empty($ts['vendor_name'])): ?>
                                 <div style="font-size: 0.64rem; color: #7c3aed; font-weight: 600; margin-top: 2px;"><i class="fas fa-handshake" style="margin-right: 3px;"></i>Co-vendor: <?php echo htmlspecialchars($ts['vendor_name']); ?></div>
                                 <?php endif; ?>
+                                </div>
+                              </div>
                             </td>
                             <td style="text-align: right; color: #64748b;"><?php echo formatCurrency($ts['revenue']); ?></td>
                             <td style="text-align: right; color: #64748b;"><?php echo formatCurrency($ts['cost']); ?></td>
                             <td style="text-align: right; font-weight: 700; color: <?php echo $tsPos ? '#10b981' : '#ef4444'; ?>;"><?php echo formatCurrency($ts['profit']); ?></td>
-                            <td style="text-align: right; font-weight: 700; color: <?php echo $ts['margin'] === null ? '#94a3b8' : ($ts['margin'] >= 0 ? '#10b981' : '#ef4444'); ?>;"><?php echo $ts['margin'] === null ? '<span title="No revenue for this site in the FY">-</span>' : number_format($ts['margin'], 1) . '%'; ?></td>
+                            <td style="text-align: right; font-weight: 700; color: <?php echo $ts['markup'] === null ? '#94a3b8' : ($ts['markup'] >= 0 ? '#10b981' : '#ef4444'); ?>;"><?php echo $ts['markup'] === null ? '<span title="No cost recorded for this site in the FY">No cost</span>' : number_format($ts['markup'], 1) . '%'; ?></td>
                         </tr>
                     <?php endforeach; endif; ?>
                 </tbody>

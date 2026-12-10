@@ -137,7 +137,7 @@ function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = n
         $r['revenue'] = round($r['revenue'], 2);
         $r['profit'] = round($r['revenue'] - $r['cost'], 2);
         $r['margin'] = $r['revenue'] > 0 ? round($r['profit'] / $r['revenue'] * 100, 1) : null;
-        // Profit on cost (markup), kept for reference; pages show margin = profit / revenue. No cost -> null.
+        // Profit on cost (same as the booking page's margin): can exceed 100%. No cost -> null.
         $r['markup'] = $r['cost'] > 0 ? round($r['profit'] / $r['cost'] * 100, 1) : null;
         $r['active'] = ($r['revenue'] > 0 || $r['cost'] > 0);
         $out[] = $r;
@@ -149,17 +149,33 @@ function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = n
 
 /**
  * Top N sites of one ownership type (HA = own, TA = traded) that had any revenue or cost in the range,
- * highest profit first (getSiteContributions' order). Margin shown with them = profit / revenue.
+ * highest profit-on-cost margin first; sites with no cost recorded come next, loss-making sites last.
  */
 function getTopSites(PDO $pdo, $ownerType, $limit = 10, $from = null, $to = null) {
     $rows = array_values(array_filter(getSiteContributions($pdo, $from, $to, $ownerType), fn($r) => $r['active']));
-    return array_slice($rows, 0, $limit);
+    return array_slice(sortSitesByMarkup($rows), 0, $limit);
 }
 
-/** Highest margin (profit / revenue) first, ties by profit; sites with no revenue last. */
-function sortSitesByMargin(array $rows) {
-    usort($rows, fn($a, $b) => (($a['margin'] === null) <=> ($b['margin'] === null))
-        ?: (($b['margin'] ?? 0) <=> ($a['margin'] ?? 0))
+/** First photo of each site (primary first; old sites may only have sites.image_url): [site_id => url]. */
+function siteThumbs(PDO $pdo, array $siteIds) {
+    $ids = array_values(array_filter(array_map('intval', $siteIds)));
+    if (!$ids) return [];
+    $in = implode(',', $ids);
+    $out = [];
+    foreach ($pdo->query("SELECT site_id, filename FROM site_images WHERE site_id IN ($in) AND filename IS NOT NULL AND filename <> '' ORDER BY is_primary DESC, id DESC")->fetchAll(PDO::FETCH_NUM) as [$sid, $fn]) {
+        if (!isset($out[$sid]) && is_file(__DIR__ . '/../uploads/sites/' . basename($fn))) $out[$sid] = BASE_URL . 'uploads/sites/' . rawurlencode(basename($fn));
+    }
+    foreach ($pdo->query("SELECT id, image_url FROM sites WHERE id IN ($in) AND image_url IS NOT NULL AND image_url <> ''")->fetchAll(PDO::FETCH_NUM) as [$sid, $url]) {
+        if (!isset($out[$sid]) && !preg_match('#^(javascript|data):#i', $url)) $out[$sid] = preg_match('#^https?://#i', $url) ? $url : BASE_URL . ltrim($url, '/');
+    }
+    return $out;
+}
+
+/** Profitable sites by profit-on-cost margin (highest first), then sites with no cost recorded (by profit), then loss-making sites. */
+function sortSitesByMarkup(array $rows) {
+    $group = fn($r) => $r['markup'] === null ? 1 : ($r['markup'] >= 0 ? 0 : 2);
+    usort($rows, fn($a, $b) => ($group($a) <=> $group($b))
+        ?: (($b['markup'] ?? 0) <=> ($a['markup'] ?? 0))
         ?: ($b['profit'] <=> $a['profit'])
         ?: strcmp($a['site_code'], $b['site_code']));
     return $rows;
