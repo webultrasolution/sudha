@@ -32,7 +32,8 @@ $modules = [
     'vendors_printing_po'     => ['name' => 'Vendors Printing PO', 'icon' => 'fa-print', 'desc' => 'Manage POs issued to printing vendors.'],
     'client_printing_invoice' => ['name' => 'Client Printing Invoice', 'icon' => 'fa-file-invoice', 'desc' => 'Create & view printing invoices raised to clients.'],
     'client_mounting_invoice' => ['name' => 'Client Mounting Invoice', 'icon' => 'fa-tools', 'desc' => 'Create & view mounting invoices raised to clients.'],
-    'fabrication'             => ['name' => 'Fabrication Module', 'icon' => 'fa-hammer', 'desc' => 'Manage custom fabrication work orders, rates, and client billing.'],
+    'godown_flex'             => ['name' => 'Godown Flex Stock', 'icon' => 'fa-warehouse', 'desc' => 'Flex stock in / out in the godown and its reports.'],
+    'fabrication'             => ['name' => 'GPS Watermark Tool', 'icon' => 'fa-map-marker-alt', 'desc' => 'Add GPS location and date watermark to site photos.'],
     'flex_mounting'           => ['name' => 'Flex Mounting Register', 'icon' => 'fa-people-carry', 'desc' => 'Labour contractor mounting trips, site-wise cost split and contractor payments.'],
     
     // Financials
