@@ -2494,6 +2494,31 @@ function editSiteName(itemId, currentName) {
             });
         }
 
+        // A card stack of the selected sites (photo + name), used as the drag image
+        function buildDragGhost(rows) {
+            const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[m]));
+            const shown = rows.slice(0, 4);
+            const ghost = document.createElement('div');
+            ghost.style.cssText = 'position:fixed; top:-2000px; left:0; width:300px; background:#fff; border:2px solid #6366f1; border-radius:12px; box-shadow:0 12px 30px rgba(79,70,229,0.35); padding:8px; font-family:inherit; z-index:99999;';
+            ghost.innerHTML = `<div style="display:flex; justify-content:space-between; align-items:center; margin:0 2px 6px;">
+                    <span style="font-size:12px; font-weight:800; color:#4f46e5;"><i class="fas fa-layer-group"></i> Moving ${rows.length} sites</span>
+                </div>` + shown.map(r => {
+                    const id = r.dataset.itemId;
+                    const name = document.getElementById('site-name-' + id)?.textContent?.trim() || ('Site #' + id);
+                    const loc = document.getElementById('site-loc-' + id)?.textContent?.trim() || '';
+                    const img = r.querySelector('img')?.src || '';
+                    return `<div style="display:flex; align-items:center; gap:8px; padding:5px; margin-top:4px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;">
+                        ${img ? `<img src="${esc(img)}" style="width:46px; height:30px; object-fit:cover; border-radius:5px; flex-shrink:0;">` : '<div style="width:46px; height:30px; background:#e2e8f0; border-radius:5px; flex-shrink:0;"></div>'}
+                        <div style="min-width:0;">
+                            <div style="font-size:12px; font-weight:800; color:#1e293b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:220px;">${esc(name)}</div>
+                            <div style="font-size:10.5px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:220px;">${esc(loc)}</div>
+                        </div>
+                    </div>`;
+                }).join('') + (rows.length > shown.length ? `<div style="font-size:11px; font-weight:700; color:#64748b; text-align:center; margin-top:5px;">+ ${rows.length - shown.length} more</div>` : '');
+            document.body.appendChild(ghost);
+            return ghost;
+        }
+
         function resetDragState() {
             dragGroup.forEach(r => {
                 r.style.opacity = '';
@@ -2528,12 +2553,18 @@ function editSiteName(itemId, currentName) {
             if (e.dataTransfer) {
                 e.dataTransfer.effectAllowed = 'move';
                 try { e.dataTransfer.setData('text/plain', row.dataset.itemId || ''); } catch (err) {}
+                // Show every selected site under the mouse, not just the grabbed row
+                if (dragGroup.length > 1 && e.dataTransfer.setDragImage) {
+                    const ghost = buildDragGhost(dragGroup);
+                    e.dataTransfer.setDragImage(ghost, 24, 24);
+                    setTimeout(() => ghost.remove(), 0);
+                }
             }
             // Let the pointer pass through the floating selection bar while dragging
             const floatBar = document.getElementById('selectionFloatingBar');
             if (floatBar) floatBar.style.pointerEvents = 'none';
 
-            if (dragGroup.length > 1) {
+            if (dragGroup.length > 1 && !(e.dataTransfer && e.dataTransfer.setDragImage)) { // fallback when no drag image support
                 badge.textContent = `Moving ${dragGroup.length} sites`;
                 badge.style.left = (e.clientX + 14) + 'px';
                 badge.style.top = (e.clientY + 14) + 'px';
