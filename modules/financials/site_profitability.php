@@ -31,10 +31,10 @@ if (($_GET['export'] ?? '') === 'csv') {
     header('Content-Disposition: attachment; filename="site_profitability_' . ($from ?: 'all') . '_' . ($to ?: 'all') . '.csv"');
     $o = fopen('php://output', 'w');
     fwrite($o, "\xEF\xBB\xBF");
-    fputcsv($o, ['Rank', 'Site Code', 'Site', 'Type', 'Location', 'City', 'Bookings', 'Revenue', 'Vendor PO', 'Printing', 'Landlord Rent', 'Flex Mounting', 'Total Cost', 'Contribution', 'Margin %']);
+    fputcsv($o, ['Rank', 'Site Code', 'Site', 'Type', 'Location', 'City', 'Bookings', 'Revenue', 'Vendor PO', 'Booking Cost (no PO)', 'Printing', 'Landlord Rent', 'Flex Mounting', 'Total Cost', 'Contribution', 'Margin %']);
     foreach ($rows as $i => $r) {
         fputcsv($o, [$i + 1, $r['site_code'], $r['name'], $r['owner_type'] === 'HA' ? 'Own (HA)' : 'Traded (TA)', $r['location'], $r['city'], $r['bookings'],
-            $r['revenue'], round($r['po_cost'], 2), round($r['printing_cost'], 2), round($r['rent'], 2), round($r['mounting_cost'], 2), $r['cost'], $r['profit'], $r['margin']]);
+            $r['revenue'], round($r['po_cost'], 2), round($r['booking_cost'], 2), round($r['printing_cost'], 2), round($r['rent'], 2), round($r['mounting_cost'], 2), $r['cost'], $r['profit'], $r['margin']]);
     }
     exit;
 }
@@ -118,7 +118,7 @@ $qs = fn($extra = []) => '?' . http_build_query(array_merge(['period' => $period
         <table class="sp-table">
             <thead><tr>
                 <th>#</th><th>Site</th><th>Type</th><th class="num">Bookings</th><th class="num">Revenue</th>
-                <th class="num">Vendor PO</th><th class="num">Printing</th><th class="num">Rent</th><th class="num">Flex Mounting</th>
+                <th class="num">Vendor PO</th><th class="num" title="Traded site bookings with no vendor PO yet: purchase amount from the booking">Booking Cost<br><small>(no PO)</small></th><th class="num">Printing</th><th class="num">Rent</th><th class="num">Flex Mounting</th>
                 <th class="num">Total Cost</th><th class="num">Contribution</th><th class="num">Margin</th><th></th>
             </tr></thead>
             <tbody>
@@ -132,6 +132,7 @@ $qs = fn($extra = []) => '?' . http_build_query(array_merge(['period' => $period
                     <td class="num"><?php echo (int)$r['bookings']; ?></td>
                     <td class="num"><?php echo $inr($r['revenue']); ?></td>
                     <td class="num"><?php echo $r['po_cost'] ? $inr($r['po_cost']) : '-'; ?></td>
+                    <td class="num"><?php echo $r['booking_cost'] ? $inr($r['booking_cost']) : '-'; ?></td>
                     <td class="num"><?php echo $r['printing_cost'] ? $inr($r['printing_cost']) : '-'; ?></td>
                     <td class="num"><?php echo $r['rent'] ? $inr($r['rent']) : '-'; ?></td>
                     <td class="num"><?php echo $r['mounting_cost'] ? $inr($r['mounting_cost']) : '-'; ?></td>
@@ -142,7 +143,7 @@ $qs = fn($extra = []) => '?' . http_build_query(array_merge(['period' => $period
                 </tr>
             <?php endforeach; ?>
             <?php if (!$rows): ?>
-                <tr><td colspan="13" style="text-align:center;padding:2rem;color:#94a3b8">No site had revenue or cost in this period.</td></tr>
+                <tr><td colspan="14" style="text-align:center;padding:2rem;color:#94a3b8">No site had revenue or cost in this period.</td></tr>
             <?php endif; ?>
             </tbody>
         </table>

@@ -2,6 +2,10 @@
 include_once __DIR__ . '/../../config/db.php';
 include_once __DIR__ . '/../../includes/functions.php';
 
+// The CSV export exits before header.php, so authenticate here
+checkAuth();
+requirePermission('inventory', 'view');
+
 $id = isset($_GET['id']) ? intval($_GET['id']) : 0;
 if (!$id) {
     die("Site ID is required.");
@@ -75,6 +79,14 @@ foreach ($pos as $po) {
     $total_expenses += floatval($po['cost']);
 }
 
+// 2b. Traded (TA) site bookings with no vendor PO yet: the booking's purchase amount is the vendor cost
+// (same rule as the Site Profitability ranking, includes/site_profit_functions.php)
+include_once __DIR__ . '/../../includes/site_profit_functions.php';
+$bookingCostRows = siteBookingCostsWithoutPO($pdo, ($from_date && $to_date) ? $from_date : null, ($from_date && $to_date) ? $to_date : null, $id);
+foreach ($bookingCostRows as $bc) {
+    $total_expenses += floatval($bc['amount']);
+}
+
 // 3. Fetch Printing POs (Printing Expenses)
 $stmtPrint = $pdo->prepare("
     SELECT vpr.po_number, vpr.rate_per_sqft, vpr.media_type, vpr.created_at, p.name as vendor_name
@@ -89,6 +101,27 @@ $printing_pos = $stmtPrint->fetchAll();
 foreach ($printing_pos as $ppo) {
     $cost = floatval($ppo['rate_per_sqft']) * $sqft;
     $total_expenses += $cost;
+}
+
+// 4. Landlord rent of self (HA) sites: rent spread over its period, only the days inside the selected range
+// (no range = rent accrued up to today)
+include_once __DIR__ . '/../../includes/landlord_functions.php';
+$landlordRent = ['total' => 0, 'rows' => []];
+if ($site['owner_type'] === 'HA') {
+    $landlordRent = landlordRentForPeriod($pdo, ll_date($from_date), ll_date($to_date), $id);
+    $total_expenses += $landlordRent['total'];
+}
+
+// 5. Flex mounting labour (approved Flex Mounting Register trips: labour + share of food/travel/misc)
+include_once __DIR__ . '/../../includes/mounting_functions.php';
+$mountingRows = [];
+try {
+    $mountingRows = getSiteMountingExpenses($pdo, $id, ll_date($from_date), ll_date($to_date));
+} catch (PDOException $e) {
+    $mountingRows = []; // tables not migrated yet
+}
+foreach ($mountingRows as $mr) {
+    $total_expenses += floatval($mr['total_cost']);
 }
 
 $profit = $total_revenue - $total_expenses;
@@ -152,6 +185,36 @@ if ($export === 'csv') {
         ];
     }
     
+    foreach ($landlordRent['rows'] as $lr) {
+        $ledger[] = [
+            'date' => strtotime($lr['range_from']),
+            'row' => [
+                date('d-M-Y', strtotime($lr['range_from'])),
+                $lr['agreement_no'],
+                'Expense',
+                $lr['landlord_name'],
+                'Landlord Rent: ' . date('d/m/y', strtotime($lr['range_from'])) . ' - ' . date('d/m/y', strtotime($lr['range_to'])),
+                '',
+                number_format($lr['share'], 2)
+            ]
+        ];
+    }
+
+    foreach ($mountingRows as $mr) {
+        $ledger[] = [
+            'date' => strtotime($mr['trip_date']),
+            'row' => [
+                date('d-M-Y', strtotime($mr['trip_date'])),
+                $mr['trip_number'],
+                'Expense',
+                $mr['contractor_name'],
+                'Flex Mounting: ' . $mr['sqft'] . ' sqft labour ' . number_format($mr['labour_amount'], 2) . ' + food/travel/misc ' . number_format($mr['overhead_share'], 2),
+                '',
+                number_format($mr['total_cost'], 2)
+            ]
+        ];
+    }
+
     usort($ledger, function($a, $b) { return $b['date'] - $a['date']; });
     foreach ($ledger as $l) {
         fputcsv($output, $l['row']);
@@ -295,10 +358,10 @@ include_once __DIR__ . '/../../includes/header.php';
         <div class="card" style="padding: 0; overflow: hidden; border-radius: 8px; border: 1px solid #e2e8f0; box-shadow: 0 2px 4px rgba(0,0,0,0.02); margin: 0;">
             <div style="background: #f8fafc; padding: 0.65rem 1rem; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center;">
                 <h3 style="margin: 0; font-size: 0.85rem; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 0.5rem;"><i class="fas fa-shopping-cart" style="color: #ef4444;"></i> Expenses</h3>
-                <span style="background: #fee2e2; color: #991b1b; font-size: 0.6rem; font-weight: 700; padding: 2px 6px; border-radius: 8px;"><?php echo count($pos) + count($printing_pos); ?> POs</span>
+                <span style="background: #fee2e2; color: #991b1b; font-size: 0.6rem; font-weight: 700; padding: 2px 6px; border-radius: 8px;"><?php echo count($pos) + count($printing_pos); ?> POs<?php echo $landlordRent['rows'] ? ' · ' . count($landlordRent['rows']) . ' Rent' : ''; ?><?php echo $mountingRows ? ' · ' . count($mountingRows) . ' Mounting' : ''; ?></span>
             </div>
             <div style="padding: 0.75rem; max-height: 350px; overflow-y: auto;">
-                <?php if (empty($pos) && empty($printing_pos)): ?>
+                <?php if (empty($pos) && empty($bookingCostRows) && empty($printing_pos) && empty($landlordRent['rows']) && empty($mountingRows)): ?>
                     <div style="background: #f1f5f9; padding: 1.5rem; text-align: center; border-radius: 6px; border: 1px dashed #cbd5e1; color: #64748b; font-size: 0.75rem; font-weight: 600;">No expenses recorded.</div>
                 <?php else: ?>
                     <table style="width: 100%; border-collapse: separate; border-spacing: 0 0.35rem;">
@@ -334,6 +397,27 @@ include_once __DIR__ . '/../../includes/header.php';
                                 </tr>
                             <?php endforeach; ?>
                             
+                            <!-- TA bookings with no vendor PO yet: purchase amount from the booking -->
+                            <?php foreach ($bookingCostRows as $bc): ?>
+                                <tr style="background: #fff1f2;">
+                                    <td style="padding: 0.65rem 0.75rem; border-top-left-radius: 6px; border-bottom-left-radius: 6px; border: 1px solid #ffe4e6; border-right: none;">
+                                        <div style="font-weight: 700; color: #0f172a; font-size: 0.8rem;">Booking #<?php echo (int)$bc['booking_id']; ?></div>
+                                        <div style="font-size: 0.65rem; color: #64748b;"><?php echo date('M d, y', strtotime($bc['created_at'])); ?></div>
+                                    </td>
+                                    <td style="padding: 0.65rem 0.75rem; border-top: 1px solid #ffe4e6; border-bottom: 1px solid #ffe4e6;">
+                                        <div style="font-size: 0.75rem; font-weight: 600; color: #334155; line-height: 1.2; margin-bottom: 2px;"><?php echo htmlspecialchars($bc['client_name']); ?></div>
+                                        <div style="font-size: 0.6rem; color: #be123c; font-weight: 700; text-transform: uppercase; margin-bottom: 2px;">Booking cost · No PO yet</div>
+                                        <div style="font-size: 0.65rem; color: #64748b;"><i class="far fa-calendar-alt"></i> <?php
+                                            echo (!empty($bc['start_date']) && $bc['start_date'] !== '0000-00-00' ? date('d/m/y', strtotime($bc['start_date'])) : 'N/A') . ' - '
+                                               . (!empty($bc['end_date']) && $bc['end_date'] !== '0000-00-00' ? date('d/m/y', strtotime($bc['end_date'])) : 'N/A');
+                                        ?></div>
+                                    </td>
+                                    <td style="padding: 0.65rem 0.75rem; text-align: right; border-top-right-radius: 6px; border-bottom-right-radius: 6px; border: 1px solid #ffe4e6; border-left: none;">
+                                        <div style="font-weight: 800; color: #ef4444; font-size: 0.85rem;">₹<?php echo number_format($bc['amount'], 2); ?></div>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+
                             <!-- Printing POs -->
                             <?php foreach ($printing_pos as $ppo): 
                                 $print_cost = floatval($ppo['rate_per_sqft']) * $sqft;
@@ -350,6 +434,48 @@ include_once __DIR__ . '/../../includes/header.php';
                                     </td>
                                     <td style="padding: 0.65rem 0.75rem; text-align: right; border-top-right-radius: 6px; border-bottom-right-radius: 6px; border: 1px solid #fffbeb; border-left: none;">
                                         <div style="font-weight: 800; color: #ef4444; font-size: 0.85rem;">₹<?php echo number_format($print_cost, 2); ?></div>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+
+                            <!-- Landlord rent (self sites), pro rata for the selected period -->
+                            <?php foreach ($landlordRent['rows'] as $lr): ?>
+                                <tr style="background: #f5f3ff;">
+                                    <td style="padding: 0.65rem 0.75rem; border-top-left-radius: 6px; border-bottom-left-radius: 6px; border: 1px solid #ede9fe; border-right: none;">
+                                        <div style="font-weight: 700; color: #0f172a; font-size: 0.8rem;"><?php echo htmlspecialchars($lr['agreement_no']); ?></div>
+                                        <div style="font-size: 0.65rem; color: #64748b;"><?php echo date('M d, y', strtotime($lr['range_from'])); ?></div>
+                                    </td>
+                                    <td style="padding: 0.65rem 0.75rem; border-top: 1px solid #ede9fe; border-bottom: 1px solid #ede9fe;">
+                                        <div style="font-size: 0.75rem; font-weight: 600; color: #334155; line-height: 1.2; margin-bottom: 2px;">
+                                            <a href="../landlords/view.php?id=<?php echo (int)$lr['landlord_id']; ?>" style="color: inherit;"><?php echo htmlspecialchars($lr['landlord_name']); ?></a></div>
+                                        <div style="font-size: 0.6rem; color: #7c3aed; font-weight: 700; text-transform: uppercase; margin-bottom: 2px;">Landlord Rent</div>
+                                        <div style="font-size: 0.65rem; color: #64748b;"><i class="far fa-calendar-alt"></i>
+                                            <?php echo date('d/m/y', strtotime($lr['range_from'])) . ' - ' . date('d/m/y', strtotime($lr['range_to'])); ?>
+                                            <?php if ($lr['range_from'] !== $lr['period_from'] || $lr['range_to'] !== $lr['period_to']): ?>
+                                                <span title="Share of ₹<?php echo number_format($lr['amount'], 2); ?> for <?php echo date('d/m/y', strtotime($lr['period_from'])) . ' - ' . date('d/m/y', strtotime($lr['period_to'])); ?>">(part of period)</span>
+                                            <?php endif; ?>
+                                        </div>
+                                    </td>
+                                    <td style="padding: 0.65rem 0.75rem; text-align: right; border-top-right-radius: 6px; border-bottom-right-radius: 6px; border: 1px solid #ede9fe; border-left: none;">
+                                        <div style="font-weight: 800; color: #ef4444; font-size: 0.85rem;">₹<?php echo number_format($lr['share'], 2); ?></div>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+
+                            <!-- Flex mounting labour (approved Flex Mounting Register trips) -->
+                            <?php foreach ($mountingRows as $mr): ?>
+                                <tr style="background: #ecfeff;">
+                                    <td style="padding: 0.65rem 0.75rem; border-top-left-radius: 6px; border-bottom-left-radius: 6px; border: 1px solid #cffafe; border-right: none;">
+                                        <div style="font-weight: 700; color: #0f172a; font-size: 0.8rem;"><a href="../operations/flex_mounting.php?view=<?php echo (int)$mr['trip_id']; ?>" style="color: inherit;"><?php echo htmlspecialchars($mr['trip_number']); ?></a></div>
+                                        <div style="font-size: 0.65rem; color: #64748b;"><?php echo date('M d, y', strtotime($mr['trip_date'])); ?></div>
+                                    </td>
+                                    <td style="padding: 0.65rem 0.75rem; border-top: 1px solid #cffafe; border-bottom: 1px solid #cffafe;">
+                                        <div style="font-size: 0.75rem; font-weight: 600; color: #334155; line-height: 1.2; margin-bottom: 2px;"><?php echo htmlspecialchars($mr['contractor_name']); ?></div>
+                                        <div style="font-size: 0.6rem; color: #0891b2; font-weight: 700; text-transform: uppercase; margin-bottom: 2px;">Flex Mounting<?php echo ['paid' => ' · Paid', 'partial' => ' · Part paid'][$mr['payment_status']] ?? ' · Unpaid'; ?></div>
+                                        <div style="font-size: 0.65rem; color: #64748b;"><?php echo rtrim(rtrim(number_format($mr['sqft'], 2), '0'), '.'); ?> sqft · labour ₹<?php echo number_format($mr['labour_amount'], 2); ?> + food/travel/misc ₹<?php echo number_format($mr['overhead_share'], 2); ?></div>
+                                    </td>
+                                    <td style="padding: 0.65rem 0.75rem; text-align: right; border-top-right-radius: 6px; border-bottom-right-radius: 6px; border: 1px solid #cffafe; border-left: none;">
+                                        <div style="font-weight: 800; color: #ef4444; font-size: 0.85rem;">₹<?php echo number_format($mr['total_cost'], 2); ?></div>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>

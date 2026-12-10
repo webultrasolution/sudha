@@ -4,6 +4,7 @@
  * (modules/inventory/site_financials.php), so the ranking and a site's own P&L page show the same numbers:
  *   revenue   = booking line amounts on the site (booking created date in range)
  *   costs     = vendor PO lines on the site (PO created date) + vendor printing POs (rate x site sqft, created date)
+ *             + on traded (TA) sites, the booking's purchase amount for lines no vendor PO covers yet (booking date)
  *             + landlord rent of own (HA) sites, pro rata for the days in range
  *             + Flex Mounting cost on the site (approved entries, entry date)
  *   profit    = revenue - costs; margin = profit / revenue
@@ -11,13 +12,40 @@
  */
 include_once __DIR__ . '/landlord_functions.php';
 
+/**
+ * Vendor cost of traded (TA) site bookings that have no vendor PO yet: the purchase amount typed on the booking line.
+ * A line counts as covered when a PO line exists for the same site and either the same booking or overlapping dates,
+ * so a PO and the booking's purchase amount are never both counted. Own (HA) sites are left out (their cost is rent).
+ * Range is on the booking created date, like revenue. Returns rows: site_id, booking_id, client_name, amount, start_date, end_date, created_at.
+ */
+function siteBookingCostsWithoutPO(PDO $pdo, $from = null, $to = null, $siteId = null) {
+    $sql = "SELECT bi.site_id, b.id AS booking_id, c.name AS client_name, bi.purchase_amount AS amount,
+                   COALESCE(bi.start_date, b.start_date) AS start_date, COALESCE(bi.end_date, b.end_date) AS end_date, b.created_at
+            FROM booking_items bi
+            JOIN bookings b ON b.id = bi.booking_id
+            JOIN partners c ON c.id = b.client_id
+            JOIN sites s ON s.id = bi.site_id
+            WHERE s.owner_type = 'TA' AND bi.purchase_amount > 0 AND b.status != 'cancelled'
+              AND NOT EXISTS (
+                  SELECT 1 FROM po_items pi JOIN purchase_orders po ON po.id = pi.po_id
+                  WHERE pi.site_id = bi.site_id
+                    AND (po.campaign_id = b.id
+                         OR (pi.start_date <= COALESCE(bi.end_date, b.end_date) AND pi.end_date >= COALESCE(bi.start_date, b.start_date))))";
+    $params = [];
+    if ($siteId) { $sql .= " AND bi.site_id = ?"; $params[] = $siteId; }
+    if ($from && $to) { $sql .= " AND DATE(b.created_at) BETWEEN ? AND ?"; $params[] = $from; $params[] = $to; }
+    $st = $pdo->prepare($sql . " ORDER BY b.created_at DESC");
+    $st->execute($params);
+    return $st->fetchAll(PDO::FETCH_ASSOC);
+}
+
 function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = null, $q = '') {
     $range = ($from && $to);
     $sites = $pdo->query("SELECT s.id, s.site_code, s.name, s.location, s.city, s.type, s.owner_type, s.width, s.height, s.sqft, p.name AS vendor_name
                           FROM sites s LEFT JOIN partners p ON p.id = s.vendor_id")->fetchAll(PDO::FETCH_ASSOC);
     $rows = [];
     foreach ($sites as $s) {
-        $rows[$s['id']] = $s + ['revenue' => 0.0, 'bookings' => 0, 'po_cost' => 0.0, 'printing_cost' => 0.0, 'rent' => 0.0, 'mounting_cost' => 0.0];
+        $rows[$s['id']] = $s + ['revenue' => 0.0, 'bookings' => 0, 'po_cost' => 0.0, 'booking_cost' => 0.0, 'printing_cost' => 0.0, 'rent' => 0.0, 'mounting_cost' => 0.0];
     }
 
     $grab = function ($sql, $dateCol) use ($pdo, $range, $from, $to) {
@@ -30,6 +58,9 @@ function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = n
     }
     foreach ($grab("SELECT pi.site_id, COALESCE(SUM(pi.cost), 0) FROM po_items pi JOIN purchase_orders po ON po.id = pi.po_id JOIN partners v ON v.id = po.vendor_id WHERE 1=1", 'po.created_at') as [$sid, $amt]) {
         if (isset($rows[$sid])) $rows[$sid]['po_cost'] = floatval($amt);
+    }
+    foreach (siteBookingCostsWithoutPO($pdo, $range ? $from : null, $range ? $to : null) as $bc) {
+        if (isset($rows[$bc['site_id']])) $rows[$bc['site_id']]['booking_cost'] += floatval($bc['amount']);
     }
     foreach ($grab("SELECT vpr.site_id, COALESCE(SUM(vpr.rate_per_sqft), 0) FROM vendor_printing_rates vpr JOIN partners p ON p.id = vpr.vendor_id WHERE 1=1", 'vpr.created_at') as [$sid, $rate]) {
         if (isset($rows[$sid])) $rows[$sid]['printing_cost'] = floatval($rate) * floatval($rows[$sid]['width']) * floatval($rows[$sid]['height']);
@@ -52,7 +83,7 @@ function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = n
     foreach ($rows as $r) {
         if ($ownerType && $r['owner_type'] !== $ownerType) continue;
         if ($q !== '' && strpos(mb_strtolower($r['site_code'] . ' ' . $r['name'] . ' ' . $r['location'] . ' ' . $r['city']), $q) === false) continue;
-        $r['cost'] = round($r['po_cost'] + $r['printing_cost'] + $r['rent'] + $r['mounting_cost'], 2);
+        $r['cost'] = round($r['po_cost'] + $r['booking_cost'] + $r['printing_cost'] + $r['rent'] + $r['mounting_cost'], 2);
         $r['revenue'] = round($r['revenue'], 2);
         $r['profit'] = round($r['revenue'] - $r['cost'], 2);
         $r['margin'] = $r['revenue'] > 0 ? round($r['profit'] / $r['revenue'] * 100, 1) : null;
