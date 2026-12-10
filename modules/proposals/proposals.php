@@ -34,6 +34,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 $activePage = 'proposals';
 $pageTitle = 'Campaign Proposals';
 include_once __DIR__ . '/../../includes/header.php';
+include_once __DIR__ . '/../../includes/fy_functions.php';
+
+$listFy = fyRange();
 
 // Pagination Logic
 $limit = 10;
@@ -41,6 +44,14 @@ $page = isset($_GET['page']) ? (int)$_GET['page'] : 1;
 $offset = ($page - 1) * $limit;
 $clientFilter = isset($_GET['client_id']) ? intval($_GET['client_id']) : 0;
 $campaignFilter = trim($_GET['campaign_name'] ?? '');
+$periodFilter = trim($_GET['period'] ?? '');
+$fromDate = trim($_GET['from_date'] ?? '');
+$toDate = trim($_GET['to_date'] ?? '');
+if ($periodFilter === '' && $fromDate === '' && $toDate === '') {
+    $periodFilter = 'this_year';
+} elseif ($periodFilter === '' && ($fromDate !== '' || $toDate !== '')) {
+    $periodFilter = 'custom';
+}
 
 $where = 'WHERE 1=1';
 $params = [];
@@ -58,6 +69,28 @@ if ($clientFilter) {
 if ($campaignFilter !== '') {
     $where .= ' AND p.campaign_name LIKE ?';
     $params[] = '%' . $campaignFilter . '%';
+}
+
+$periodStart = null;
+$periodEnd = null;
+if ($periodFilter === 'this_year') {
+    $periodStart = $listFy['from'];
+    $periodEnd = $listFy['to'];
+} elseif ($periodFilter === 'all') {
+    $periodStart = null;
+    $periodEnd = null;
+} elseif ($periodFilter === 'custom') {
+    if ($fromDate !== '') $periodStart = $fromDate;
+    if ($toDate !== '') $periodEnd = $toDate;
+}
+
+if ($periodStart) {
+    $where .= ' AND DATE(p.created_at) >= ?';
+    $params[] = $periodStart;
+}
+if ($periodEnd) {
+    $where .= ' AND DATE(p.created_at) <= ?';
+    $params[] = $periodEnd;
 }
 
 $totalProposals = $pdo->prepare("SELECT COUNT(*) FROM proposals p $where");
@@ -118,11 +151,51 @@ if ($activeEntityId) {
             <label style="font-size:0.85rem; color:#475569; font-weight:600;">Campaign Name</label>
             <input type="text" name="campaign_name" value="<?php echo htmlspecialchars($campaignFilter); ?>" placeholder="Search campaign..." style="padding:0.75rem 0.95rem; border-radius:0.75rem; border:1px solid #d1d5db; min-width:280px;">
         </div>
-        <div style="display:flex; gap:0.75rem;">
+        <div style="display:flex; flex-direction:column; gap:0.35rem;">
+            <label style="font-size:0.85rem; color:#475569; font-weight:600;">Period</label>
+            <select name="period" id="filter_period" onchange="toggleCustomDates(this.value)" style="padding:0.75rem 0.95rem; border-radius:0.75rem; border:1px solid #d1d5db; min-width:160px; background: white; font-family: inherit; font-size: 0.9rem;">
+                <option value="this_year" <?php echo $periodFilter === 'this_year' ? 'selected' : ''; ?>><?php echo htmlspecialchars($listFy['label']); ?> (selected)</option>
+                <option value="all" <?php echo $periodFilter === 'all' ? 'selected' : ''; ?>>All years</option>
+                <option value="custom" <?php echo $periodFilter === 'custom' ? 'selected' : ''; ?>>Custom Range</option>
+            </select>
+        </div>
+        <div id="custom_date_range" style="display: <?php echo $periodFilter === 'custom' ? 'flex' : 'none'; ?>; gap:0.5rem; align-items:center;">
+            <div style="display:flex; flex-direction:column; gap:0.35rem;">
+                <label style="font-size:0.85rem; color:#475569; font-weight:600;">From</label>
+                <input type="date" name="from_date" value="<?php echo htmlspecialchars($fromDate); ?>" style="padding:0.75rem 0.95rem; border-radius:0.75rem; border:1px solid #d1d5db; background: white; font-family: inherit; font-size: 0.9rem;">
+            </div>
+            <div style="display:flex; flex-direction:column; gap:0.35rem;">
+                <label style="font-size:0.85rem; color:#475569; font-weight:600;">To</label>
+                <input type="date" name="to_date" value="<?php echo htmlspecialchars($toDate); ?>" style="padding:0.75rem 0.95rem; border-radius:0.75rem; border:1px solid #d1d5db; background: white; font-family: inherit; font-size: 0.9rem;">
+            </div>
+        </div>
+        <div style="display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap;">
             <button type="submit" class="btn btn-primary" style="padding:0.85rem 1.25rem;">Filter</button>
             <a href="proposals.php" class="btn" style="background:#f8fafc; color:#475569; border:1px solid #cbd5e1; padding:0.85rem 1.25rem; text-decoration:none;">Reset</a>
+            <?php
+            $hintBaseParams = array_filter([
+                'client_id' => $clientFilter ?: null,
+                'campaign_name' => $campaignFilter !== '' ? $campaignFilter : null,
+            ], fn($v) => $v !== null);
+            $allYearsUrl = 'proposals.php?' . http_build_query(array_merge($hintBaseParams, ['period' => 'all']));
+            $selectedFyUrl = 'proposals.php?' . http_build_query(array_merge($hintBaseParams, ['period' => 'this_year']));
+            ?>
+            <span style="font-size:0.8rem; color:#64748b;">
+                <?php if ($periodFilter === 'all'): ?>
+                    Showing All years · <a href="<?php echo htmlspecialchars($selectedFyUrl); ?>" style="color:#0d9488; font-weight:600; text-decoration:none;">switch to <?php echo htmlspecialchars($listFy['label']); ?></a>
+                <?php elseif ($periodFilter === 'this_year'): ?>
+                    Showing <?php echo htmlspecialchars($listFy['label']); ?> · <a href="<?php echo htmlspecialchars($allYearsUrl); ?>" style="color:#0d9488; font-weight:600; text-decoration:none;">switch to All years</a>
+                <?php else: ?>
+                    <a href="<?php echo htmlspecialchars($selectedFyUrl); ?>" style="color:#0d9488; font-weight:600; text-decoration:none;"><?php echo htmlspecialchars($listFy['label']); ?></a> · <a href="<?php echo htmlspecialchars($allYearsUrl); ?>" style="color:#0d9488; font-weight:600; text-decoration:none;">All years</a>
+                <?php endif; ?>
+            </span>
         </div>
     </form>
+    <script>
+    function toggleCustomDates(val) {
+        document.getElementById('custom_date_range').style.display = val === 'custom' ? 'flex' : 'none';
+    }
+    </script>
 
     <table class="table">
         <thead>
@@ -231,7 +304,13 @@ if ($activeEntityId) {
             <?php endif; ?>
         </tbody>
     </table>
-    <?php echo renderPagination($page, $totalPages, 'proposals.php', 'page', ['client_id' => $clientFilter, 'campaign_name' => $campaignFilter]); ?>
+    <?php echo renderPagination($page, $totalPages, 'proposals.php', 'page', [
+        'client_id' => $clientFilter,
+        'campaign_name' => $campaignFilter,
+        'period' => $periodFilter,
+        'from_date' => $fromDate,
+        'to_date' => $toDate
+    ]); ?>
 </div>
 
 <style>

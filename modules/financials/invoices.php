@@ -46,9 +46,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 $activePage = 'invoices';
 $pageTitle = 'Financials - Invoices';
 include_once __DIR__ . '/../../includes/header.php';
+include_once __DIR__ . '/../../includes/fy_functions.php';
 
 // Enforce View Permission at Page Level
 requirePermission('financials', 'view');
+
+$listFy = fyRange();
 
 // Pagination Logic
 $limit = 10;
@@ -60,6 +63,11 @@ $campaignFilter = trim($_GET['campaign_name'] ?? '');
 $periodFilter = $_GET['period'] ?? '';
 $fromDate = $_GET['from_date'] ?? '';
 $toDate = $_GET['to_date'] ?? '';
+if ($periodFilter === '' && $fromDate === '' && $toDate === '') {
+    $periodFilter = 'this_year';
+} elseif ($periodFilter === '' && ($fromDate !== '' || $toDate !== '')) {
+    $periodFilter = 'custom';
+}
 
 $where = 'WHERE 1=1';
 $params = [];
@@ -105,15 +113,11 @@ if ($periodFilter === 'today') {
         $periodStart = "$current_year-10-01"; $periodEnd = "$current_year-12-31";
     }
 } elseif ($periodFilter === 'this_year') {
-    $currentYear = intval(date('Y'));
-    $currentMonth = intval(date('n'));
-    if ($currentMonth >= 4) {
-        $periodStart = "$currentYear-04-01";
-        $periodEnd = ($currentYear + 1) . "-03-31";
-    } else {
-        $periodStart = ($currentYear - 1) . "-04-01";
-        $periodEnd = "$currentYear-03-31";
-    }
+    $periodStart = $listFy['from'];
+    $periodEnd = $listFy['to'];
+} elseif ($periodFilter === 'all') {
+    $periodStart = null;
+    $periodEnd = null;
 } elseif ($periodFilter === 'custom' && !empty($fromDate) && !empty($toDate)) {
     $periodStart = $fromDate;
     $periodEnd = $toDate;
@@ -192,12 +196,12 @@ $clients = $pdo->query("SELECT id, name FROM partners WHERE type = 'client' ORDE
         <div style="display:flex; flex-direction:column; gap:0.35rem;">
             <label style="font-size:0.85rem; color:#475569; font-weight:600;">Period</label>
             <select name="period" id="filter_period" onchange="toggleCustomDates(this.value)" style="padding:0.625rem 0.85rem; border-radius:8px; border:1px solid #cbd5e1; min-width:160px; background: white; font-family: inherit; font-size: 0.9rem;">
-                <option value="">All Time</option>
+                <option value="this_year" <?php echo $periodFilter === 'this_year' ? 'selected' : ''; ?>><?php echo htmlspecialchars($listFy['label']); ?> (selected)</option>
+                <option value="all" <?php echo $periodFilter === 'all' ? 'selected' : ''; ?>>All years</option>
                 <option value="today" <?php echo $periodFilter === 'today' ? 'selected' : ''; ?>>Today</option>
                 <option value="this_month" <?php echo $periodFilter === 'this_month' ? 'selected' : ''; ?>>This Month</option>
                 <option value="last_month" <?php echo $periodFilter === 'last_month' ? 'selected' : ''; ?>>Last Month</option>
                 <option value="this_quarter" <?php echo $periodFilter === 'this_quarter' ? 'selected' : ''; ?>>This Quarter</option>
-                <option value="this_year" <?php echo $periodFilter === 'this_year' ? 'selected' : ''; ?>>This Financial Year</option>
                 <option value="custom" <?php echo $periodFilter === 'custom' ? 'selected' : ''; ?>>Custom Range</option>
             </select>
         </div>
@@ -213,11 +217,25 @@ $clients = $pdo->query("SELECT id, name FROM partners WHERE type = 'client' ORDE
             </div>
         </div>
 
-        <div style="display:flex; gap:0.5rem; margin-bottom: 2px;">
+        <div style="display:flex; gap:0.5rem; margin-bottom: 2px; align-items: center; flex-wrap: wrap;">
             <button type="submit" class="btn btn-primary" style="padding:0.625rem 1.25rem; height: 38px; display: inline-flex; align-items: center; background: #0f172a; border-color: #0f172a; font-family: inherit; font-size: 0.9rem; font-weight: 600;">
                 <i class="fas fa-filter" style="margin-right: 4px; font-size: 0.85rem;"></i> Filter
             </button>
             <a href="invoices.php" class="btn" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; padding:0.625rem 1.25rem; height: 38px; display: inline-flex; align-items: center; text-decoration:none; box-sizing: border-box; justify-content: center; font-family: inherit; font-size: 0.9rem; font-weight: 600;">Reset</a>
+            <?php
+            $hintBaseParams = array_filter(['client_id' => $clientFilter ?: null, 'campaign_name' => $campaignFilter !== '' ? $campaignFilter : null], fn($v) => $v !== null);
+            $allYearsUrl = 'invoices.php?' . http_build_query(array_merge($hintBaseParams, ['period' => 'all']));
+            $selectedFyUrl = 'invoices.php?' . http_build_query(array_merge($hintBaseParams, ['period' => 'this_year']));
+            ?>
+            <span style="font-size:0.8rem; color:#64748b; margin-left:0.25rem;">
+                <?php if ($periodFilter === 'all'): ?>
+                    Showing All years · <a href="<?php echo htmlspecialchars($selectedFyUrl); ?>" style="color:#0d9488; font-weight:600; text-decoration:none;">switch to <?php echo htmlspecialchars($listFy['label']); ?></a>
+                <?php elseif ($periodFilter === 'this_year'): ?>
+                    Showing <?php echo htmlspecialchars($listFy['label']); ?> · <a href="<?php echo htmlspecialchars($allYearsUrl); ?>" style="color:#0d9488; font-weight:600; text-decoration:none;">switch to All years</a>
+                <?php else: ?>
+                    <a href="<?php echo htmlspecialchars($selectedFyUrl); ?>" style="color:#0d9488; font-weight:600; text-decoration:none;"><?php echo htmlspecialchars($listFy['label']); ?></a> · <a href="<?php echo htmlspecialchars($allYearsUrl); ?>" style="color:#0d9488; font-weight:600; text-decoration:none;">All years</a>
+                <?php endif; ?>
+            </span>
         </div>
     </form>
 

@@ -77,14 +77,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 $activePage = 'pos';
 $pageTitle = 'Purchase Order Management';
 include_once __DIR__ . '/../../includes/header.php';
+include_once __DIR__ . '/../../includes/fy_functions.php';
 
 // Enforce View Permission at Page Level
 requirePermission('financials', 'view');
+
+$listFy = fyRange();
 
 // Handle Filters
 $selectedVendorId = isset($_GET['vendor_id']) ? intval($_GET['vendor_id']) : 0;
 $campaignFilter = trim($_GET['campaign_name'] ?? '');
 $invoiceStatusFilter = trim($_GET['invoice_status'] ?? '');
+$periodFilter = trim($_GET['period'] ?? '');
+$fromDate = trim($_GET['from_date'] ?? '');
+$toDate = trim($_GET['to_date'] ?? '');
+if ($periodFilter === '' && $fromDate === '' && $toDate === '') {
+    $periodFilter = 'this_year';
+} elseif ($periodFilter === '' && ($fromDate !== '' || $toDate !== '')) {
+    $periodFilter = 'custom';
+}
 
 $whereClauses = [];
 $params = [];
@@ -107,6 +118,28 @@ if ($invoiceStatusFilter === 'uploaded') {
     $whereClauses[] = "(po.vendor_invoice_no IS NOT NULL AND po.vendor_invoice_no != '')";
 } elseif ($invoiceStatusFilter === 'pending') {
     $whereClauses[] = "(po.vendor_invoice_no IS NULL OR po.vendor_invoice_no = '')";
+}
+
+$periodStart = null;
+$periodEnd = null;
+if ($periodFilter === 'this_year') {
+    $periodStart = $listFy['from'];
+    $periodEnd = $listFy['to'];
+} elseif ($periodFilter === 'all') {
+    $periodStart = null;
+    $periodEnd = null;
+} elseif ($periodFilter === 'custom') {
+    if ($fromDate !== '') $periodStart = $fromDate;
+    if ($toDate !== '') $periodEnd = $toDate;
+}
+
+if ($periodStart) {
+    $whereClauses[] = "po.po_date >= ?";
+    $params[] = $periodStart;
+}
+if ($periodEnd) {
+    $whereClauses[] = "po.po_date <= ?";
+    $params[] = $periodEnd;
 }
 
 $whereSql = "";
@@ -168,20 +201,65 @@ $vendorsList = $pdo->query("SELECT id, name FROM partners WHERE type = 'vendor' 
                 <option value="pending" <?php echo $invoiceStatusFilter === 'pending' ? 'selected' : ''; ?>>Pending</option>
             </select>
         </div>
-        <div style="display: flex; gap: 0.5rem;">
+        <div style="flex: 1; min-width: 180px;">
+            <label
+                style="display: block; font-size: 0.65rem; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem;">Period</label>
+            <select name="period" id="filter_period" onchange="toggleCustomDates(this.value)"
+                style="width: 100%; padding: 0.6rem 0.75rem; border: 1px solid #e2e8f0; border-radius: 10px; font-size: 0.85rem; font-weight: 600; background: white; outline: none; transition: border-color 0.2s;">
+                <option value="this_year" <?php echo $periodFilter === 'this_year' ? 'selected' : ''; ?>><?php echo htmlspecialchars($listFy['label']); ?> (selected)</option>
+                <option value="all" <?php echo $periodFilter === 'all' ? 'selected' : ''; ?>>All years</option>
+                <option value="custom" <?php echo $periodFilter === 'custom' ? 'selected' : ''; ?>>Custom Range</option>
+            </select>
+        </div>
+        <div id="custom_date_range" style="display: <?php echo $periodFilter === 'custom' ? 'flex' : 'none'; ?>; gap: 0.5rem; align-items: flex-end;">
+            <div>
+                <label style="display: block; font-size: 0.65rem; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem;">From</label>
+                <input type="date" name="from_date" value="<?php echo htmlspecialchars($fromDate); ?>"
+                    style="padding: 0.55rem 0.75rem; border: 1px solid #e2e8f0; border-radius: 10px; font-size: 0.85rem; font-weight: 600; background: white; outline: none;">
+            </div>
+            <div>
+                <label style="display: block; font-size: 0.65rem; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem;">To</label>
+                <input type="date" name="to_date" value="<?php echo htmlspecialchars($toDate); ?>"
+                    style="padding: 0.55rem 0.75rem; border: 1px solid #e2e8f0; border-radius: 10px; font-size: 0.85rem; font-weight: 600; background: white; outline: none;">
+            </div>
+        </div>
+        <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
             <button type="submit" class="btn btn-primary"
                 style="height: 42px; padding: 0 1.5rem; font-weight: 800; font-size: 0.85rem; border-radius: 10px; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 4px 12px rgba(13,148,136,0.15);">
                 <i class="fas fa-filter"></i> Filter
             </button>
-            <?php if ($selectedVendorId > 0 || $campaignFilter !== '' || $invoiceStatusFilter !== ''): ?>
+            <?php if ($selectedVendorId > 0 || $campaignFilter !== '' || $invoiceStatusFilter !== '' || $periodFilter !== 'this_year'): ?>
                 <a href="purchase_orders.php" class="btn"
                     style="height: 42px; padding: 0 1.25rem; font-weight: 800; font-size: 0.85rem; border-radius: 10px; background: #e2e8f0; color: #475569; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; border: none; justify-content: center;">
                     <i class="fas fa-times-circle"></i> Clear
                 </a>
             <?php endif; ?>
+            <?php
+            $hintBaseParams = array_filter([
+                'vendor_id' => $selectedVendorId ?: null,
+                'campaign_name' => $campaignFilter !== '' ? $campaignFilter : null,
+                'invoice_status' => $invoiceStatusFilter !== '' ? $invoiceStatusFilter : null,
+            ], fn($v) => $v !== null);
+            $allYearsUrl = 'purchase_orders.php?' . http_build_query(array_merge($hintBaseParams, ['period' => 'all']));
+            $selectedFyUrl = 'purchase_orders.php?' . http_build_query(array_merge($hintBaseParams, ['period' => 'this_year']));
+            ?>
+            <span style="font-size: 0.8rem; color: #64748b; margin-left: 0.25rem;">
+                <?php if ($periodFilter === 'all'): ?>
+                    Showing All years · <a href="<?php echo htmlspecialchars($selectedFyUrl); ?>" style="color: #0d9488; font-weight: 600; text-decoration: none;">switch to <?php echo htmlspecialchars($listFy['label']); ?></a>
+                <?php elseif ($periodFilter === 'this_year'): ?>
+                    Showing <?php echo htmlspecialchars($listFy['label']); ?> · <a href="<?php echo htmlspecialchars($allYearsUrl); ?>" style="color: #0d9488; font-weight: 600; text-decoration: none;">switch to All years</a>
+                <?php else: ?>
+                    <a href="<?php echo htmlspecialchars($selectedFyUrl); ?>" style="color: #0d9488; font-weight: 600; text-decoration: none;"><?php echo htmlspecialchars($listFy['label']); ?></a> · <a href="<?php echo htmlspecialchars($allYearsUrl); ?>" style="color: #0d9488; font-weight: 600; text-decoration: none;">All years</a>
+                <?php endif; ?>
+            </span>
         </div>
     </form>
 </div>
+<script>
+function toggleCustomDates(val) {
+    document.getElementById('custom_date_range').style.display = val === 'custom' ? 'flex' : 'none';
+}
+</script>
 
 <div class="card">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
@@ -766,7 +844,8 @@ $vendorsList = $pdo->query("SELECT id, name FROM partners WHERE type = 'vendor' 
 
     // Send Single PO via Email (SMTP)
     async function sendPoEmail(poId, poNumber, totalAmt, poDate, poStartDate = '', poEndDate = '', vendorEmail = '', vendorName = 'Vendor') {
-        const defaultSubject = `Purchase Order: ${poNumber} - Sudha Creative`;
+        const companyDisplayName = <?php $poCo = resolveCompanyDetails(); echo json_encode($poCo['name'] ?? 'Sudha Creative'); ?>;
+        const defaultSubject = `Purchase Order: ${poNumber} - ${companyDisplayName}`;
         const periodText = (poStartDate && poEndDate) ? `for the period from **${poStartDate} to ${poEndDate}** ` : '';
         const defaultTemplateText = `Dear Sir/Madam,
 
@@ -778,7 +857,7 @@ Thank you.
 
 Regards,
 
-Sudha Creative`;
+${companyDisplayName}`;
 
         const { value: formValues } = await Swal.fire({
             title: '<div style="display:flex;align-items:center;justify-content:center;gap:0.5rem;color:#ea4335;"><i class="fas fa-paper-plane"></i> Send Purchase Order via Email</div>',

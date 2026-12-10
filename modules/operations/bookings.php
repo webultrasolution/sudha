@@ -171,6 +171,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 $activePage = 'bookings';
 $pageTitle = 'Campaign Execution';
 include_once __DIR__ . '/../../includes/header.php';
+include_once __DIR__ . '/../../includes/fy_functions.php';
+
+$listFy = fyRange();
 
 $isAdmin = hasRole('admin') || (($_SESSION['user_role'] ?? '') === 'admin');
 
@@ -180,6 +183,11 @@ $invoiceFilter = trim($_GET['invoice_status'] ?? '');
 $periodFilter = trim($_GET['period'] ?? '');
 $fromDate = trim($_GET['from_date'] ?? '');
 $toDate = trim($_GET['to_date'] ?? '');
+if ($periodFilter === '' && $fromDate === '' && $toDate === '') {
+    $periodFilter = 'this_year';
+} elseif ($periodFilter === '' && ($fromDate !== '' || $toDate !== '')) {
+    $periodFilter = 'custom';
+}
 
 $where = 'WHERE 1=1';
 $params = [];
@@ -229,15 +237,11 @@ if ($periodFilter === 'today') {
         $periodStart = "$current_year-10-01"; $periodEnd = "$current_year-12-31";
     }
 } elseif ($periodFilter === 'this_year') {
-    $currentYear = intval(date('Y'));
-    $currentMonth = intval(date('n'));
-    if ($currentMonth >= 4) {
-        $periodStart = "$currentYear-04-01";
-        $periodEnd = ($currentYear + 1) . "-03-31";
-    } else {
-        $periodStart = ($currentYear - 1) . "-04-01";
-        $periodEnd = "$currentYear-03-31";
-    }
+    $periodStart = $listFy['from'];
+    $periodEnd = $listFy['to'];
+} elseif ($periodFilter === 'all') {
+    $periodStart = null;
+    $periodEnd = null;
 } elseif ($periodFilter === 'custom' && !empty($fromDate) && !empty($toDate)) {
     $periodStart = $fromDate;
     $periodEnd = $toDate;
@@ -324,12 +328,12 @@ if ($activeEntityId) {
         <div style="display:flex; flex-direction:column; gap:0.35rem;">
             <label style="font-size:0.85rem; color:#475569; font-weight:600;">Period</label>
             <select name="period" id="filter_period" onchange="toggleCustomDates(this.value)" style="padding:0.75rem 0.95rem; border-radius:0.75rem; border:1px solid #d1d5db; min-width:160px; background: white; font-family: inherit; font-size: 0.9rem;">
-                <option value="">All Time</option>
+                <option value="this_year" <?php echo $periodFilter === 'this_year' ? 'selected' : ''; ?>><?php echo htmlspecialchars($listFy['label']); ?> (selected)</option>
+                <option value="all" <?php echo $periodFilter === 'all' ? 'selected' : ''; ?>>All years</option>
                 <option value="today" <?php echo $periodFilter === 'today' ? 'selected' : ''; ?>>Today</option>
                 <option value="this_month" <?php echo $periodFilter === 'this_month' ? 'selected' : ''; ?>>This Month</option>
                 <option value="last_month" <?php echo $periodFilter === 'last_month' ? 'selected' : ''; ?>>Last Month</option>
                 <option value="this_quarter" <?php echo $periodFilter === 'this_quarter' ? 'selected' : ''; ?>>This Quarter</option>
-                <option value="this_year" <?php echo $periodFilter === 'this_year' ? 'selected' : ''; ?>>This Financial Year</option>
                 <option value="custom" <?php echo $periodFilter === 'custom' ? 'selected' : ''; ?>>Custom Range</option>
             </select>
         </div>
@@ -343,9 +347,27 @@ if ($activeEntityId) {
                 <input type="date" name="to_date" value="<?php echo htmlspecialchars($toDate); ?>" style="padding:0.75rem 0.95rem; border-radius:0.75rem; border:1px solid #d1d5db; background: white; font-family: inherit; font-size: 0.9rem;">
             </div>
         </div>
-        <div style="display:flex; gap:0.75rem;">
+        <div style="display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap;">
             <button type="submit" class="btn btn-primary" style="padding:0.85rem 1.25rem;">Filter</button>
             <a href="bookings.php" class="btn" style="background:#f8fafc; color:#475569; border:1px solid #cbd5e1; padding:0.85rem 1.25rem; text-decoration:none;">Reset</a>
+            <?php
+            $hintBaseParams = array_filter([
+                'client_id' => $clientFilter ?: null,
+                'campaign_name' => $campaignFilter !== '' ? $campaignFilter : null,
+                'invoice_status' => $invoiceFilter !== '' ? $invoiceFilter : null,
+            ], fn($v) => $v !== null);
+            $allYearsUrl = 'bookings.php?' . http_build_query(array_merge($hintBaseParams, ['period' => 'all']));
+            $selectedFyUrl = 'bookings.php?' . http_build_query(array_merge($hintBaseParams, ['period' => 'this_year']));
+            ?>
+            <span style="font-size:0.8rem; color:#64748b;">
+                <?php if ($periodFilter === 'all'): ?>
+                    Showing All years · <a href="<?php echo htmlspecialchars($selectedFyUrl); ?>" style="color:#0d9488; font-weight:600; text-decoration:none;">switch to <?php echo htmlspecialchars($listFy['label']); ?></a>
+                <?php elseif ($periodFilter === 'this_year'): ?>
+                    Showing <?php echo htmlspecialchars($listFy['label']); ?> · <a href="<?php echo htmlspecialchars($allYearsUrl); ?>" style="color:#0d9488; font-weight:600; text-decoration:none;">switch to All years</a>
+                <?php else: ?>
+                    <a href="<?php echo htmlspecialchars($selectedFyUrl); ?>" style="color:#0d9488; font-weight:600; text-decoration:none;"><?php echo htmlspecialchars($listFy['label']); ?></a> · <a href="<?php echo htmlspecialchars($allYearsUrl); ?>" style="color:#0d9488; font-weight:600; text-decoration:none;">All years</a>
+                <?php endif; ?>
+            </span>
         </div>
     </form>
 
