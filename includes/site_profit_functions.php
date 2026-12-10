@@ -103,11 +103,15 @@ function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = n
  */
 function getTopSites(PDO $pdo, $ownerType, $limit = 10, $from = null, $to = null) {
     $rows = array_values(array_filter(getSiteContributions($pdo, $from, $to, $ownerType), fn($r) => $r['active']));
-    // Order: profitable sites by margin, then sites with no cost recorded (by profit), then loss-making sites.
+    return array_slice(sortSitesByMarkup($rows), 0, $limit);
+}
+
+/** Profitable sites by profit-on-cost margin (highest first), then sites with no cost recorded (by profit), then loss-making sites. */
+function sortSitesByMarkup(array $rows) {
     $group = fn($r) => $r['markup'] === null ? 1 : ($r['markup'] >= 0 ? 0 : 2);
     usort($rows, fn($a, $b) => ($group($a) <=> $group($b))
         ?: (($b['markup'] ?? 0) <=> ($a['markup'] ?? 0))
         ?: ($b['profit'] <=> $a['profit'])
         ?: strcmp($a['site_code'], $b['site_code']));
-    return array_slice($rows, 0, $limit);
+    return $rows;
 }
