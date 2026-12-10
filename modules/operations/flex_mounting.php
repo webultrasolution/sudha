@@ -202,6 +202,7 @@ tr.rev td { color: #94a3b8; }
             <div class="fm-form">
                 <div><label for="cName">Name *</label><input type="text" id="cName" maxlength="150"></div>
                 <div><label for="cMobile">Mobile</label><input type="text" id="cMobile" maxlength="16" placeholder="e.g. 9876543210"></div>
+                <div><label for="cEmail">Email</label><input type="email" id="cEmail" maxlength="150" placeholder="e.g. contractor@example.com"></div>
                 <div><label for="cAddress">Address</label><input type="text" id="cAddress" maxlength="255"></div>
                 <div><label for="cNotes">Notes</label><input type="text" id="cNotes" maxlength="255" placeholder="e.g. team of 4, works outstation"></div>
                 <div><label for="cActive">Status</label><select id="cActive"><option value="1">Active</option><option value="0">Inactive</option></select></div>
@@ -215,7 +216,7 @@ tr.rev td { color: #94a3b8; }
         <div style="display:flex;gap:8px;margin:12px 0 8px"><input type="text" id="cSearch" placeholder="Search name or mobile" oninput="loadContractors()" style="flex:1;max-width:320px"></div>
         <div class="fm-table-wrap" style="margin:0">
             <table class="fm-table">
-                <thead><tr><th>Contractor</th><th>Mobile</th><th>Address / Notes</th><th class="num">Entries</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Due</th><th>Status</th><th></th></tr></thead>
+                <thead><tr><th>Contractor</th><th>Mobile</th><th>Email</th><th>Address / Notes</th><th class="num">Entries</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Due</th><th>Status</th><th></th></tr></thead>
                 <tbody id="cRows"></tbody>
             </table>
         </div>
@@ -241,7 +242,7 @@ tr.rev td { color: #94a3b8; }
         <div class="fm-table-wrap" style="margin-bottom:0">
             <div class="fm-h"><span><i class="fas fa-rupee-sign" style="color:#2563eb"></i> Payments</span></div>
             <table class="fm-table">
-                <thead><tr><th>Payment No / Date</th><th>Entry</th><th>Mode / Ref</th><th>Notes</th><th>File</th><th class="num">Amount</th><th>Status</th></tr></thead>
+                <thead><tr><th>Payment No / Date</th><th>Entry</th><th>Mode / Ref</th><th>Notes</th><th>File</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead>
                 <tbody id="lPays"></tbody>
             </table>
         </div>
@@ -373,6 +374,7 @@ async function loadPayList() {
             let act = '';
             const waitAp = !rev && p.approval_status === 'pending_approval';
             if (waitAp && PERM.admin) act += `<button class="fm-btn green sm" onclick="decidePayment(${p.first_id},'approve')" title="Approve payment"><i class="fas fa-check"></i> Approve</button> <button class="fm-btn red sm" onclick="decidePayment(${p.first_id},'reject')" title="Reject payment"><i class="fas fa-times"></i></button> `;
+            if (!rev && p.approval_status === 'approved' && p.payment_number) act += `<button class="fm-btn ghost sm" onclick="openShareModal('${esc(p.payment_number)}')" title="Send details to contractor"><i class="fab fa-whatsapp" style="color:#16a34a"></i> Send</button> `;
             if (!rev && !waitAp && PERM.admin && p.payment_number) act += `<button class="fm-btn ghost sm" onclick="revertGroup('${esc(p.payment_number)}')" title="Revert this whole payment"><i class="fas fa-undo"></i> Revert</button>`;
             if (PERM.admin && p.payment_number) act += ` <button class="fm-btn ghost sm" onclick="deleteGroup('${esc(p.payment_number)}')" title="Delete wrong payment" style="color:#dc2626"><i class="fas fa-trash"></i></button>`;
             return `<tr class="${rev ? 'rev' : ''}"><td><b>${esc(p.payment_number || p.ref)}</b><div style="font-size:.7rem;color:#64748b">${fmtDate(p.paid_date)}</div></td>
@@ -439,7 +441,7 @@ let CONS = [], LEDGER = null;
 function openContractors() { if (window.cSearch) cSearch.value = ''; resetConForm(); conModal.style.display = 'flex'; loadContractors(); }
 function resetConForm() {
     if (!window.cId) return;
-    cId.value = ''; cName.value = cMobile.value = cAddress.value = cNotes.value = ''; cActive.value = '1';
+    cId.value = ''; cName.value = cMobile.value = cEmail.value = cAddress.value = cNotes.value = ''; cActive.value = '1';
     cFormTitle.innerHTML = '<i class="fas fa-user-plus" style="color:#0f766e"></i> Add contractor';
 }
 async function loadContractors() {
@@ -449,6 +451,7 @@ async function loadContractors() {
         cRows.innerHTML = CONS.length ? CONS.map(c => `<tr style="${+c.is_active ? '' : 'opacity:.55'}">
             <td><a href="#" onclick="openLedger(${c.id});return false" style="color:#0f766e;font-weight:700">${esc(c.name)}</a></td>
             <td>${esc(c.mobile || '-')}</td>
+            <td style="font-size:.75rem">${esc(c.email || '-')}</td>
             <td style="max-width:220px;font-size:.75rem">${esc(c.address || '')}${c.notes ? '<div style="color:#64748b">' + esc(c.notes) + '</div>' : ''}</td>
             <td class="num">${+c.entries}</td><td class="num">${inr(c.total)}</td><td class="num" style="color:#2563eb">${inr(c.paid)}</td>
             <td class="num" style="font-weight:800;color:${+c.due > 0 ? '#dc2626' : '#16a34a'}">${inr(c.due)}</td>
@@ -456,19 +459,19 @@ async function loadContractors() {
             <td style="white-space:nowrap"><button class="fm-btn ghost sm" onclick="openLedger(${c.id})" title="Entries, payments and due"><i class="fas fa-book"></i> Ledger</button>
                 ${PERM.edit ? `<button class="fm-btn ghost sm" onclick="editContractor(${c.id})" title="Edit"><i class="fas fa-pen"></i></button>` : ''}
                 ${PERM.admin && !+c.entries ? `<button class="fm-btn ghost sm" onclick="deleteContractor(${c.id})" title="Delete" style="color:#dc2626"><i class="fas fa-trash"></i></button>` : ''}</td></tr>`).join('')
-            : '<tr><td colspan="9" style="text-align:center;padding:1.5rem;color:#94a3b8">No contractors yet. Add one above, or they are added automatically from mounting entries.</td></tr>';
-    } catch (e) { cRows.innerHTML = `<tr><td colspan="9" style="color:#dc2626;padding:1rem">${esc(e.message)}</td></tr>`; }
+            : '<tr><td colspan="10" style="text-align:center;padding:1.5rem;color:#94a3b8">No contractors yet. Add one above, or they are added automatically from mounting entries.</td></tr>';
+    } catch (e) { cRows.innerHTML = `<tr><td colspan="10" style="color:#dc2626;padding:1rem">${esc(e.message)}</td></tr>`; }
 }
 function editContractor(id) {
     const c = CONS.find(x => +x.id === +id); if (!c) return;
-    cId.value = c.id; cName.value = c.name; cMobile.value = c.mobile || ''; cAddress.value = c.address || ''; cNotes.value = c.notes || ''; cActive.value = +c.is_active ? '1' : '0';
+    cId.value = c.id; cName.value = c.name; cMobile.value = c.mobile || ''; cEmail.value = c.email || ''; cAddress.value = c.address || ''; cNotes.value = c.notes || ''; cActive.value = +c.is_active ? '1' : '0';
     cFormTitle.innerHTML = '<i class="fas fa-user-edit" style="color:#0f766e"></i> Edit ' + esc(c.name);
     cName.focus();
 }
 async function saveContractor() {
     cSaveBtn.disabled = true;
     try {
-        const d = await api('POST', {action: 'contractor_save', id: +cId.value || 0, name: cName.value.trim(), mobile: cMobile.value.trim(), address: cAddress.value, notes: cNotes.value, is_active: cActive.value === '1' ? 1 : 0});
+        const d = await api('POST', {action: 'contractor_save', id: +cId.value || 0, name: cName.value.trim(), mobile: cMobile.value.trim(), email: cEmail.value.trim(), address: cAddress.value, notes: cNotes.value, is_active: cActive.value === '1' ? 1 : 0});
         toast('success', d.message); resetConForm(); loadContractors(); loadTrips();
     } catch (e) { toast('error', e.message); }
     cSaveBtn.disabled = false;
@@ -479,7 +482,7 @@ async function openLedger(id) {
         LEDGER = d;
         const c = d.contractor, t = d.totals;
         lTitle.textContent = c.name + (c.mobile ? ' · ' + c.mobile : '');
-        lInfo.innerHTML = [c.address, c.notes].filter(Boolean).map(esc).join(' · ') + (+c.is_active ? '' : ' <span class="fm-pill unpaid">Inactive</span>');
+        lInfo.innerHTML = [c.email, c.address, c.notes].filter(Boolean).map(esc).join(' · ') + (+c.is_active ? '' : ' <span class="fm-pill unpaid">Inactive</span>');
         lCards.innerHTML = `<div class="fm-card"><div class="lbl">Entries</div><div class="val">${d.entries.length}</div></div>
             <div class="fm-card"><div class="lbl">Total (approved)</div><div class="val">${inr(t.total)}</div></div>
             <div class="fm-card"><div class="lbl">Paid</div><div class="val" style="color:#2563eb">${inr(t.paid)}</div></div>
@@ -494,12 +497,13 @@ async function openLedger(id) {
         }).join('') : '<tr><td colspan="9" style="text-align:center;padding:1rem;color:#94a3b8">No entries.</td></tr>';
         lPays.innerHTML = d.payments.length ? d.payments.map(p => {
             const rev = p.status === 'reversed';
+            const canSend = !rev && p.approval_status === 'approved' && p.payment_number;
             return `<tr class="${rev ? 'rev' : ''}"><td><b>${esc(p.payment_number || '-')}</b><div style="font-size:.7rem;color:#64748b">${fmtDate(p.paid_date)}</div></td>
                 <td>${esc(p.trip_number)}${p.brand_campaign ? '<div style="font-size:.7rem;color:#64748b">' + esc(p.brand_campaign) + '</div>' : ''}</td>
                 <td>${esc(p.payment_mode || '')}${p.payment_ref ? '<div style="font-size:.7rem;color:#64748b">' + esc(p.payment_ref) + '</div>' : ''}</td>
                 <td style="max-width:200px">${esc(p.notes || '')}</td><td>${fileLink(p.attachment)}</td><td class="num"><b>${inr(p.amount)}</b></td>
-                <td>${payStatusPill(p)}</td></tr>`;
-        }).join('') : '<tr><td colspan="7" style="text-align:center;padding:1rem;color:#94a3b8">No payments yet.</td></tr>';
+                <td>${payStatusPill(p)}</td><td>${canSend ? `<button class="fm-btn ghost sm" onclick="openShareModal('${esc(p.payment_number)}')" title="Send details to contractor"><i class="fab fa-whatsapp" style="color:#16a34a"></i></button>` : ''}</td></tr>`;
+        }).join('') : '<tr><td colspan="8" style="text-align:center;padding:1rem;color:#94a3b8">No payments yet.</td></tr>';
         lPayBtn.hidden = !(PERM.edit && t.due > 0.009);
         ledgerModal.style.display = 'flex';
     } catch (e) { toast('error', e.message); }
@@ -569,7 +573,7 @@ async function saveBulk() {
     try {
         const ids = tickedTrips().map(t => t.id);
         const d = await apiForm({action: 'bulk_pay', trip_ids: ids.join(','), amount: bAmount.value, paid_date: bDate.value, payment_mode: bMode.value, payment_ref: bRef.value, notes: bNotes.value}, bFile);
-        closeModal('bulkModal'); TICKED.clear(); toast('success', d.message); reloadTab();
+        closeModal('bulkModal'); TICKED.clear(); reloadTab(); handlePayShareResponse(d);
     } catch (e) { toast('error', e.message); }
     bSaveBtn.disabled = false;
 }
@@ -786,6 +790,7 @@ function payRowHtml(p, withRemaining) {
     let act = '';
     const waitAp = !rev && p.approval_status === 'pending_approval', rejected = p.approval_status === 'rejected';
     if (waitAp && PERM.admin) act += `<button class="fm-btn green sm" onclick="decidePayment(${p.id},'approve')" title="Approve payment"><i class="fas fa-check"></i></button> <button class="fm-btn red sm" onclick="decidePayment(${p.id},'reject')" title="Reject payment"><i class="fas fa-times"></i></button> `;
+    if (!rev && p.approval_status === 'approved' && p.payment_number) act += `<button class="fm-btn ghost sm" onclick="openShareModal('${esc(p.payment_number)}')" title="Send details to contractor"><i class="fab fa-whatsapp" style="color:#16a34a"></i></button> `;
     if (!rev && !waitAp && !rejected && PERM.admin) act += `<button class="fm-btn ghost sm" onclick="revertPayment(${p.id})" title="Revert (keeps a record)"><i class="fas fa-undo"></i> Revert</button>`;
     if (PERM.admin) act += ` <button class="fm-btn ghost sm" onclick="deletePayment(${p.id})" title="Delete wrong entry" style="color:#dc2626"><i class="fas fa-trash"></i></button>`;
     const bulk = +p.bulk_count > 1 ? `<div style="font-size:.68rem;color:#7c3aed">Bulk: ${+p.bulk_count} entries, ${inr(p.bulk_total)}<br>${esc(p.bulk_entries || '')}</div>` : '';
@@ -800,7 +805,7 @@ async function savePayment() {
     pSaveBtn.disabled = true;
     try {
         const d = await apiForm({action: 'pay', id: PAYTRIP.id, amount: pAmount.value, paid_date: pDate.value, payment_mode: pMode.value, payment_ref: pRef.value, notes: pNotes.value}, pFile);
-        toast('success', d.message); await openPayments(PAYTRIP.id); loadTrips();
+        await openPayments(PAYTRIP.id); loadTrips(); handlePayShareResponse(d);
     } catch (e) { toast('error', e.message); }
     pSaveBtn.disabled = false;
 }
@@ -863,6 +868,265 @@ function exportCsv() {
     const rows = TRIPS.map(t => [t.trip_number, t.trip_date, t.mounting_date || '', t.contractor_name, t.contractor_mobile || '', t.brand_campaign || '', t.site_codes || '', t.total_sqft, t.rate_per_sqft, t.labour_amount, t.food_amount, t.travel_amount, t.misc_amount, t.total_amount, t.paid_amount, (+t.total_amount - +t.paid_amount).toFixed(2), t.approval_status, payLabel(t.payment_status), t.paid_date || '']);
     const csv = [head, ...rows].map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], {type: 'text/csv'})); a.download = 'flex_mounting_register.csv'; a.click();
+}
+
+function handlePayShareResponse(d) {
+    const sh = d && d.share;
+    if (sh && sh.payment_number) {
+        let msg = d.message || 'Payment saved';
+        openShareModal(sh.payment_number, Object.assign({}, sh, {message: msg}));
+        return;
+    }
+    const isPending = d && (d.approval_status === 'pending_approval' || /approval/i.test(d.message || ''));
+    toast('success', (d.message || 'Payment saved') + (isPending ? ' Details will be sent after admin approval.' : ''));
+}
+
+function normWaPhone(raw) {
+    let digits = String(raw || '').replace(/\D+/g, '');
+    if (digits.length === 10) digits = '91' + digits;
+    return digits;
+}
+
+function isImgUrl(u) {
+    return /\.(png|jpe?g|gif|webp)(\?.*)?$/i.test(String(u || ''));
+}
+
+async function copyImageToClipboard(url) {
+    if (!navigator.clipboard || !window.ClipboardItem) return false;
+    try {
+        const res = await fetch(url);
+        if (!res.ok) return false;
+        const blob = await res.blob();
+        let pngBlob = blob.type === 'image/png' ? blob : await new Promise((resolve, reject) => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => {
+                const c = document.createElement('canvas');
+                c.width = img.naturalWidth; c.height = img.naturalHeight;
+                c.getContext('2d').drawImage(img, 0, 0);
+                c.toBlob(b => b ? resolve(b) : reject(new Error('toBlob failed')), 'image/png');
+            };
+            img.onerror = reject;
+            img.src = URL.createObjectURL(blob);
+        });
+        await navigator.clipboard.write([new ClipboardItem({'image/png': pngBlob})]);
+        return true;
+    } catch (_) { return false; }
+}
+
+function renderShareHistoryHtml(history) {
+    if (!history || !history.length) return '<div style="font-size:.75rem;color:#94a3b8">No send history yet.</div>';
+    return history.slice(0, 5).map(h => {
+        const stColor = h.status === 'failed' ? '#dc2626' : (h.status === 'sent' ? '#16a34a' : '#2563eb');
+        const chIcon = h.channel === 'whatsapp' ? '<i class="fab fa-whatsapp" style="color:#16a34a"></i>' : '<i class="fas fa-envelope" style="color:#2563eb"></i>';
+        return `<div style="display:flex;justify-content:space-between;gap:8px;font-size:.73rem;padding:4px 0;border-bottom:1px solid #f1f5f9">
+            <span>${chIcon} <b>${esc(h.recipient || '-')}</b> ${h.auto ? '<span style="background:#e0f2fe;color:#0369a1;padding:1px 5px;border-radius:4px;font-size:.66rem">Auto</span>' : ''}</span>
+            <span style="color:#64748b"><b style="color:${stColor}">${esc(h.status)}</b> · ${esc(h.sent_at || '')}${h.sent_by_name ? ' · ' + esc(h.sent_by_name) : ''}${h.error ? ' (' + esc(h.error) + ')' : ''}</span>
+        </div>`;
+    }).join('');
+}
+
+async function openShareModal(paymentNumber, afterPaymentInfo = null) {
+    let data;
+    try {
+        data = await api('GET', {action: 'share_info', payment_number: paymentNumber});
+    } catch (e) { toast('error', e.message); return; }
+
+    const p = data.payment || {}, c = data.contractor || {}, entries = data.entries || [], tot = data.totals || {};
+    const banner = (afterPaymentInfo && afterPaymentInfo.message ? `<div style="background:#ecfdf5;color:#065f46;padding:8px 10px;border-radius:8px;font-size:.8rem;margin-bottom:8px;font-weight:600"><i class="fas fa-check"></i> ${esc(afterPaymentInfo.message)}</div>` : '')
+      + (afterPaymentInfo
+        ? (afterPaymentInfo.email_sent && afterPaymentInfo.email
+            ? `<div style="background:#dcfce7;color:#166534;padding:8px 10px;border-radius:8px;font-size:.8rem;margin-bottom:10px"><i class="fas fa-check-circle"></i> Details emailed to <b>${esc(afterPaymentInfo.email)}</b></div>`
+            : (afterPaymentInfo.email_error
+                ? `<div style="background:#fef3c7;color:#92400e;padding:8px 10px;border-radius:8px;font-size:.8rem;margin-bottom:10px"><i class="fas fa-exclamation-triangle"></i> Auto-email failed: ${esc(afterPaymentInfo.email_error)}</div>`
+                : ''))
+        : '');
+
+    const entriesHtml = entries.map(e => {
+        const sitesStr = (e.sites || []).map(s => `${esc(s.code || '')}${s.name || s.location ? ' (' + esc(s.name || s.location) + ')' : ''}${+s.sqft ? ' ' + (+s.sqft) + ' sqft' : ''}`).join(', ');
+        const extra = (+e.food || 0) + (+e.travel || 0) + (+e.misc || 0);
+        return `<tr>
+            <td style="padding:5px 6px;border-bottom:1px solid #e2e8f0"><b>${esc(e.trip_number || '')}</b><div style="font-size:.7rem;color:#64748b">${fmtDate(e.mounting_date || e.trip_date)}${e.brand_campaign ? ' · ' + esc(e.brand_campaign) : ''}</div></td>
+            <td style="padding:5px 6px;border-bottom:1px solid #e2e8f0;font-size:.73rem">${sitesStr || '-'}${e.description ? '<div style="color:#475569;margin-top:2px">' + esc(e.description) + '</div>' : ''}</td>
+            <td style="padding:5px 6px;border-bottom:1px solid #e2e8f0;text-align:right;font-size:.74rem">${+e.sqft || 0} × ${inr(e.rate)} = <b>${inr(e.labour)}</b>${extra ? '<div style="font-size:.69rem;color:#64748b">+F/T/M ' + inr(extra) + '</div>' : ''}</td>
+            <td style="padding:5px 6px;border-bottom:1px solid #e2e8f0;text-align:right">${inr(e.total)}</td>
+            <td style="padding:5px 6px;border-bottom:1px solid #e2e8f0;text-align:right;color:#16a34a;font-weight:700">${inr(e.paid_now)}</td>
+            <td style="padding:5px 6px;border-bottom:1px solid #e2e8f0;text-align:right;color:${+e.balance > 0 ? '#dc2626' : '#16a34a'}">${+e.balance > 0 ? inr(e.balance) : 'Paid'}</td>
+        </tr>`;
+    }).join('');
+
+    const voucherUrl = p.attachment_url || '';
+    const voucherIsImg = isImgUrl(voucherUrl);
+    const voucherHtml = voucherUrl
+        ? `<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:10px">
+            ${voucherIsImg ? `<img src="${esc(voucherUrl)}" alt="Voucher" style="height:48px;width:48px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1">` : '<i class="fas fa-file-pdf" style="font-size:1.5rem;color:#dc2626"></i>'}
+            <div style="font-size:.78rem"><div style="font-weight:700">Payment Voucher</div><a href="${esc(voucherUrl)}" target="_blank" style="color:#2563eb">Open voucher</a></div>
+        </div>` : '';
+
+    const noEmailHtml = !c.email
+        ? `<div style="font-size:.75rem;color:#b45309;margin-bottom:6px">No email saved for this contractor. ${PERM.edit && c.id ? `<a href="#" id="shEditConBtn" style="color:#0f766e;font-weight:700;text-decoration:underline">Edit contractor to add email</a>` : ''}</div>` : '';
+
+    const html = `<div style="text-align:left;font-size:.82rem;color:#1e293b">
+        ${banner}
+        <div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;background:#f1f5f9;padding:8px 10px;border-radius:8px;margin-bottom:10px">
+            <span><b>Contractor:</b> ${esc(c.name || '-')}</span>
+            <span><b>Date:</b> ${fmtDate(p.paid_date)}</span>
+            <span><b>Mode:</b> ${esc(p.payment_mode || '-')}${p.payment_ref ? ' (' + esc(p.payment_ref) + ')' : ''}</span>
+            <span><b>Paid:</b> <b style="color:#16a34a">${inr(p.amount)}</b></span>
+        </div>
+        <div style="max-height:170px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:10px">
+            <table style="width:100%;border-collapse:collapse;font-size:.76rem">
+                <thead style="background:#f8fafc"><tr>
+                    <th style="padding:5px 6px;text-align:left">Entry</th>
+                    <th style="padding:5px 6px;text-align:left">Sites / Description</th>
+                    <th style="padding:5px 6px;text-align:right">Work</th>
+                    <th style="padding:5px 6px;text-align:right">Total</th>
+                    <th style="padding:5px 6px;text-align:right">Paid Now</th>
+                    <th style="padding:5px 6px;text-align:right">Balance</th>
+                </tr></thead>
+                <tbody>${entriesHtml}</tbody>
+                <tfoot style="background:#f8fafc;font-weight:700"><tr>
+                    <td colspan="2" style="padding:5px 6px">Totals (${+tot.sqft || 0} sqft)</td>
+                    <td style="padding:5px 6px;text-align:right">${inr(tot.labour)}</td>
+                    <td style="padding:5px 6px;text-align:right">${inr(tot.total)}</td>
+                    <td style="padding:5px 6px;text-align:right;color:#16a34a">${inr(tot.paid_now)}</td>
+                    <td style="padding:5px 6px;text-align:right">${+tot.balance > 0 ? inr(tot.balance) : 'Fully paid'}</td>
+                </tr></tfoot>
+            </table>
+        </div>
+        ${voucherHtml}
+        <div style="border:1px solid #dcfce7;background:#f0fdf4;border-radius:8px;padding:10px;margin-bottom:10px">
+            <div style="font-weight:700;color:#166534;margin-bottom:6px"><i class="fab fa-whatsapp"></i> WhatsApp</div>
+            <div style="display:flex;gap:8px;margin-bottom:6px;align-items:center">
+                <label for="shWaPhone" style="font-size:.75rem;font-weight:600;min-width:65px">Number:</label>
+                <input type="text" id="shWaPhone" value="${esc(c.whatsapp_number || c.mobile || '')}" placeholder="10-digit or 91..." style="flex:1;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:.8rem">
+            </div>
+            <textarea id="shWaText" rows="5" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:.76rem;font-family:inherit;box-sizing:border-box">${esc(data.whatsapp_text || '')}</textarea>
+            <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center">
+                <button type="button" class="fm-btn green sm" id="shWaWebBtn"><i class="fab fa-whatsapp"></i> WhatsApp Web</button>
+                <button type="button" class="fm-btn ghost sm" id="shWaAppBtn"><i class="fas fa-mobile-alt"></i> WhatsApp App / Mobile</button>
+                <span id="shWaNote" style="font-size:.73rem;color:#166534"></span>
+            </div>
+        </div>
+        <div style="border:1px solid #dbeafe;background:#eff6ff;border-radius:8px;padding:10px;margin-bottom:10px">
+            <div style="font-weight:700;color:#1e40af;margin-bottom:6px"><i class="fas fa-envelope"></i> Email</div>
+            ${noEmailHtml}
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <input type="text" id="shEmailTo" value="${esc(c.email || '')}" placeholder="Up to 5 emails, comma-separated" style="flex:1;min-width:200px;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:.8rem">
+                <button type="button" class="fm-btn blue sm" id="shEmailBtn"><i class="fas fa-paper-plane"></i> Send Email</button>
+            </div>
+            <div id="shEmailNote" style="font-size:.74rem;margin-top:5px"></div>
+        </div>
+        <div>
+            <div style="font-weight:700;font-size:.76rem;color:#475569;margin-bottom:4px">Send History</div>
+            <div id="shHistory">${renderShareHistoryHtml(data.history)}</div>
+        </div>
+    </div>`;
+
+    await SwalX.fire({
+        title: `Send Payment Details — ${esc(p.payment_number || paymentNumber)}`,
+        html,
+        width: 820,
+        showConfirmButton: false,
+        showCancelButton: true,
+        cancelButtonText: afterPaymentInfo ? 'Skip' : 'Close',
+        didOpen: () => {
+            const waNote = document.getElementById('shWaNote');
+            const histEl = document.getElementById('shHistory');
+            const refreshHistory = async () => {
+                try {
+                    const fresh = await api('GET', {action: 'share_info', payment_number: paymentNumber});
+                    if (histEl) histEl.innerHTML = renderShareHistoryHtml(fresh.history);
+                } catch (_) {}
+            };
+
+            const editLink = document.getElementById('shEditConBtn');
+            if (editLink) {
+                editLink.onclick = async (ev) => {
+                    ev.preventDefault();
+                    SwalX.close();
+                    await openContractors();
+                    editContractor(c.id);
+                };
+            }
+
+            const logWa = async (phone) => {
+                try {
+                    await api('POST', {action: 'share_whatsapp', payment_number: paymentNumber, phone});
+                    refreshHistory();
+                } catch (_) {}
+            };
+
+            document.getElementById('shWaWebBtn').onclick = async () => {
+                const phone = normWaPhone(document.getElementById('shWaPhone').value);
+                if (phone.length < 10) { waNote.style.color = '#dc2626'; waNote.textContent = 'Enter a valid mobile number'; return; }
+                const text = document.getElementById('shWaText').value;
+                window.open(`https://web.whatsapp.com/send?phone=${encodeURIComponent(phone)}&text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+                waNote.style.color = '#166534';
+                waNote.textContent = 'Opened WhatsApp Web.';
+                if (voucherUrl && voucherIsImg) {
+                    const copied = await copyImageToClipboard(voucherUrl);
+                    if (copied) waNote.textContent = 'Voucher copied: press Ctrl+V in WhatsApp to add it';
+                }
+                logWa(phone);
+            };
+
+            document.getElementById('shWaAppBtn').onclick = async () => {
+                const phone = normWaPhone(document.getElementById('shWaPhone').value);
+                if (phone.length < 10) { waNote.style.color = '#dc2626'; waNote.textContent = 'Enter a valid mobile number'; return; }
+                const text = document.getElementById('shWaText').value;
+                let sharedFile = false;
+                if (voucherUrl && navigator.share && navigator.canShare) {
+                    try {
+                        const res = await fetch(voucherUrl);
+                        if (res.ok) {
+                            const blob = await res.blob();
+                            const fname = voucherUrl.split('/').pop().split('?')[0] || 'voucher';
+                            const file = new File([blob], fname, {type: blob.type || 'application/octet-stream'});
+                            if (navigator.canShare({files: [file]})) {
+                                await navigator.share({text, files: [file]});
+                                sharedFile = true;
+                            }
+                        }
+                    } catch (_) {}
+                }
+                if (!sharedFile) {
+                    window.open(`https://api.whatsapp.com/send?phone=${encodeURIComponent(phone)}&text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+                    waNote.style.color = '#166534';
+                    waNote.textContent = 'Opened WhatsApp App.';
+                    if (voucherUrl && voucherIsImg) {
+                        const copied = await copyImageToClipboard(voucherUrl);
+                        if (copied) waNote.textContent = 'Voucher copied: press Ctrl+V in WhatsApp to add it';
+                    }
+                } else {
+                    waNote.style.color = '#166534';
+                    waNote.textContent = 'Shared via device share.';
+                }
+                logWa(phone);
+            };
+
+            const emailBtn = document.getElementById('shEmailBtn');
+            const emailNote = document.getElementById('shEmailNote');
+            emailBtn.onclick = async () => {
+                const to = document.getElementById('shEmailTo').value.trim();
+                if (!to) { emailNote.style.color = '#dc2626'; emailNote.textContent = 'Please enter at least one email address.'; return; }
+                emailBtn.disabled = true;
+                emailBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Sending...';
+                emailNote.textContent = '';
+                try {
+                    const res = await api('POST', {action: 'share_email', payment_number: paymentNumber, to});
+                    emailNote.style.color = '#166534';
+                    emailNote.textContent = res.message || 'Email sent.';
+                    refreshHistory();
+                } catch (e) {
+                    emailNote.style.color = '#dc2626';
+                    emailNote.textContent = e.message || 'Failed to send email.';
+                }
+                emailBtn.disabled = false;
+                emailBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Send Email';
+            };
+        }
+    });
 }
 
 loadTrips();

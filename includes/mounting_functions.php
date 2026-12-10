@@ -625,6 +625,14 @@ function mountingCleanMobile($mobile) {
     return $m !== '' ? $m : null;
 }
 
+/** Contractor email (optional; used to email payment details). Empty is fine, otherwise it must be valid. */
+function mountingCleanEmail($email) {
+    $e = strtolower(trim((string)$email));
+    if ($e === '') return null;
+    if (!filter_var($e, FILTER_VALIDATE_EMAIL) || strlen($e) > 150) throw new Exception('Enter a valid email address.');
+    return $e;
+}
+
 /** Contractor id for a name; adds the contractor to the master when new, fills a missing mobile. */
 function mountingFindOrCreateContractor(PDO $pdo, $name, $mobile = null, $userId = null) {
     $name = trim((string)$name);
@@ -644,6 +652,7 @@ function saveMountingContractor(PDO $pdo, $id, array $in, $userId) {
     $name = trim((string)($in['name'] ?? ''));
     if ($name === '' || mb_strlen($name) > 150) throw new Exception('Contractor name is required (max 150 characters).');
     $mobile = mountingCleanMobile($in['mobile'] ?? '');
+    $email = mountingCleanEmail($in['email'] ?? '');
     $address = mb_substr(trim((string)($in['address'] ?? '')), 0, 255) ?: null;
     $notes = mb_substr(trim((string)($in['notes'] ?? '')), 0, 255) ?: null;
     $active = !isset($in['is_active']) || !empty($in['is_active']) ? 1 : 0;
@@ -653,13 +662,13 @@ function saveMountingContractor(PDO $pdo, $id, array $in, $userId) {
     $pdo->beginTransaction();
     try {
         if ($id > 0) {
-            $st = $pdo->prepare("UPDATE mounting_contractors SET name = ?, mobile = ?, address = ?, notes = ?, is_active = ? WHERE id = ?");
-            $st->execute([$name, $mobile, $address, $notes, $active, $id]);
+            $st = $pdo->prepare("UPDATE mounting_contractors SET name = ?, mobile = ?, email = ?, address = ?, notes = ?, is_active = ? WHERE id = ?");
+            $st->execute([$name, $mobile, $email, $address, $notes, $active, $id]);
             $pdo->prepare("UPDATE mounting_trips SET contractor_name = ?, contractor_mobile = COALESCE(?, contractor_mobile) WHERE contractor_id = ?")->execute([$name, $mobile, $id]);
             $pdo->prepare("UPDATE mounting_payments p JOIN mounting_trips t ON t.id = p.trip_id SET p.contractor_name = ? WHERE t.contractor_id = ?")->execute([$name, $id]);
         } else {
-            $pdo->prepare("INSERT INTO mounting_contractors (name, mobile, address, notes, is_active, created_by) VALUES (?, ?, ?, ?, ?, ?)")
-                ->execute([$name, $mobile, $address, $notes, $active, $userId]);
+            $pdo->prepare("INSERT INTO mounting_contractors (name, mobile, email, address, notes, is_active, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                ->execute([$name, $mobile, $email, $address, $notes, $active, $userId]);
             $id = intval($pdo->lastInsertId());
         }
         $pdo->commit();

@@ -164,9 +164,17 @@ try {
 
     $pdo->commit();
 
+    // A staff mounting payment just approved: email the payment details + voucher to the contractor (if an email is saved)
+    $share = null;
+    if ($entityType === 'mounting_payment' && $action === 'approve' && !empty($ref)) {
+        include_once __DIR__ . '/../includes/mounting_share_functions.php';
+        $share = mountShareAfterApproval($pdo, $ref);
+    }
+
     echo json_encode([
         'success' => true,
-        'message' => ucfirst($entityType) . ' ' . $actionLabel . ' successfully.',
+        'message' => ucfirst($entityType) . ' ' . $actionLabel . ' successfully.'
+                     . (!empty($share['email_sent']) ? ' Payment details emailed to the contractor.' : ''),
         'new_status' => $newApprovalStatus
     ]);
 

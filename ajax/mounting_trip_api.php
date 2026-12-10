@@ -34,6 +34,8 @@ include_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/ajax_auth.php';
 include_once __DIR__ . '/../includes/functions.php';
 include_once __DIR__ . '/../includes/mounting_functions.php';
+include_once __DIR__ . '/../includes/mounting_share_functions.php';
+include_once __DIR__ . '/../includes/csrf.php';
 
 header('Content-Type: application/json');
 
@@ -59,6 +61,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $action = $_SERVER['REQUEST_METHOD'] === 'POST' ? ($body['action'] ?? '') : ($_GET['action'] ?? '');
 
 try {
+    mountShareEnsureSchema($pdo); // contractor email column + share log
+    if (in_array($action, ['share_email', 'share_whatsapp'], true) && !CsrfToken::validate($body['csrf_token'] ?? null)) {
+        mountingDeny('Page expired. Refresh and try again.');
+    }
     switch ($action) {
         case 'list':
             if (!canView(MOUNTING_MODULE_KEY)) mountingDeny();
@@ -163,6 +169,8 @@ try {
             } catch (Exception $e) { removeMountingAttachment($file); throw $e; }
             $msg = !$isAdmin ? 'Payment ' . $st['payment_number'] . ' sent for admin approval.'
                  : ($st['status'] === 'paid' ? 'Payment saved. Entry fully paid.' : 'Payment saved. Balance ' . mountingRupees($st['balance']) . '.');
+            // Approved straight away (admin): email the contractor if an email is saved; the page offers WhatsApp
+            if ($isAdmin) $st['share'] = mountShareAfterApproval($pdo, $st['payment_number']);
             echo json_encode(['success' => true, 'message' => $msg] + $st);
             break;
 
@@ -175,6 +183,7 @@ try {
                 $r = addMountingBulkPayment($pdo, $ids, $body['amount'] ?? 0, $body['paid_date'] ?? '', $body['payment_mode'] ?? '',
                                             $body['payment_ref'] ?? '', $body['notes'] ?? '', $userId, $file, $isAdmin);
             } catch (Exception $e) { removeMountingAttachment($file); throw $e; }
+            if ($isAdmin) $r['share'] = mountShareAfterApproval($pdo, $r['payment_number']);
             echo json_encode(['success' => true, 'message' => 'Payment ' . $r['payment_number'] . ($isAdmin ? ' saved' : ' sent for admin approval') . ' for ' . count($r['rows']) . ' entr' . (count($r['rows']) === 1 ? 'y' : 'ies')
                               . ($r['balance'] > 0.009 ? '. Still due on the ticked entries: ' . mountingRupees($r['balance']) . '.' : '. All ticked entries are paid.')] + $r);
             break;
@@ -186,7 +195,8 @@ try {
                 $no = setMountingPaymentApproval($pdo, intval($body['payment_id'] ?? 0), ($body['decision'] ?? '') === 'approve', $userId, $body['reason'] ?? '');
                 $pdo->commit();
             } catch (Exception $e) { $pdo->rollBack(); throw $e; }
-            echo json_encode(['success' => true, 'message' => 'Payment ' . $no . (($body['decision'] ?? '') === 'approve' ? ' approved.' : ' rejected.')]);
+            $share = ($body['decision'] ?? '') === 'approve' ? mountShareAfterApproval($pdo, $no) : null;
+            echo json_encode(['success' => true, 'message' => 'Payment ' . $no . (($body['decision'] ?? '') === 'approve' ? ' approved.' : ' rejected.'), 'share' => $share]);
             break;
 
         case 'contractor_delete':
@@ -223,6 +233,26 @@ try {
             if (!$isAdmin) mountingDeny('Only admin can delete an entry.');
             deleteMountingTrip($pdo, intval($body['id'] ?? 0));
             echo json_encode(['success' => true, 'message' => 'Trip deleted.']);
+            break;
+
+        // Send payment details (work done + voucher) to the contractor
+        case 'share_info':
+            if (!canView(MOUNTING_MODULE_KEY)) mountingDeny();
+            echo json_encode(['success' => true] + mountShareInfo($pdo, (string)($_GET['payment_number'] ?? '')));
+            break;
+
+        case 'share_email':
+            if (!canEdit(MOUNTING_MODULE_KEY)) mountingDeny();
+            $key = (string)($body['payment_number'] ?? '');
+            $r = mountShareSendEmail($pdo, $key, (string)($body['to'] ?? ''));
+            $d = mountSharePayment($pdo, $key);
+            echo json_encode(['success' => true, 'message' => 'Sent to ' . implode(', ', $r['sent']) . ($r['failed'] ? '. Could not send to ' . implode(', ', $r['failed']) . '.' : '.'),
+                              'history' => mountShareHistory($pdo, $d['payment']['payment_number'])] + $r);
+            break;
+
+        case 'share_whatsapp':
+            if (!canView(MOUNTING_MODULE_KEY)) mountingDeny();
+            echo json_encode(['success' => true] + mountShareLogWhatsApp($pdo, (string)($body['payment_number'] ?? ''), (string)($body['phone'] ?? '')));
             break;
 
         default:
