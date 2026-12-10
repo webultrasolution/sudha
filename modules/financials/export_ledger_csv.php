@@ -1,6 +1,7 @@
 <?php
 include_once __DIR__ . '/../../config/db.php';
 include_once __DIR__ . '/../../includes/functions.php';
+include_once __DIR__ . '/../../includes/fy_functions.php';
 
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
@@ -305,23 +306,23 @@ foreach ($payments as $pay) {
 // Sort by date
 usort($ledger, fn($a,$b) => strtotime($a['date']) - strtotime($b['date']));
 
-// Filter by Date and Campaign
-if ($fromDate || $toDate || $campaign) {
-    $ledger = array_filter($ledger, function($r) use ($fromDate, $toDate, $campaign) {
-        if ($fromDate || $toDate) {
-            $d = strtotime($r['date']);
-            if ($fromDate && $d < strtotime($fromDate)) return false;
-            if ($toDate   && $d > strtotime($toDate))   return false;
-        }
-        if ($campaign) {
-            $parts = [];
-            if (!empty($r['campaign_name'])) $parts[] = trim($r['campaign_name']);
-            if (!empty($r['brand_name'])) $parts[] = trim($r['brand_name']);
-            $combined = implode(' / ', $parts);
-            if (strcasecmp($combined, $campaign) !== 0) return false;
-        }
-        return true;
+// Campaign filter first, then the statement period: rows dated before from_date are carried in
+// as the opening balance (b/f) instead of being dropped, so the closing balance stays correct.
+if ($campaign) {
+    $ledger = array_filter($ledger, function($r) use ($campaign) {
+        $parts = [];
+        if (!empty($r['campaign_name'])) $parts[] = trim($r['campaign_name']);
+        if (!empty($r['brand_name'])) $parts[] = trim($r['brand_name']);
+        return strcasecmp(implode(' / ', $parts), $campaign) === 0;
     });
+}
+$openingBalance = 0;
+if ($fromDate || $toDate) {
+    $periodSplit = splitLedgerByPeriod(array_values($ledger), $fromDate ?: null, $toDate ?: null,
+        fn($r) => $r['date'] ?? '',
+        fn($r) => (stripos($r['entry_type'] ?? '', 'Payment') !== false ? -1 : 1) * (float)($r['total_amt'] ?? 0));
+    $openingBalance = $periodSplit['opening'];
+    $ledger = $periodSplit['entries'];
 }
 
 // Group payments directly below their parent invoices/POs, keeping the rest chronological
@@ -403,7 +404,7 @@ foreach ($ledger as $r) {
         $totalCredit += floatval($r['credit'] ?? 0);
     }
 }
-$outstanding = $totalDebit - $totalCredit;
+$outstanding = $openingBalance + $totalDebit - $totalCredit; // closing balance of the period
 
 // ── Output Excel ────────────────────────────────────────────────────────────
 $filename = preg_replace('/[^a-zA-Z0-9_-]/s','_', $partnerName) . '_Ledger_' . date('Ymd') . '.xls';
@@ -668,13 +669,13 @@ echo '<?mso-application progid="Excel.Sheet"?>' . "\n";
    <Column ss:Width="35"/>
    <Column ss:Width="130"/>
    <Column ss:Width="90"/>
+   <Column ss:Width="100"/> <!-- Service -->
+   <Column ss:Width="130"/> <!-- Cust PO No -->
+   <Column ss:Width="90"/> <!-- PO Date -->
+   <Column ss:Width="180"/> <!-- Campaign / Brand -->
    <Column ss:Width="150"/> <!-- Period -->
    <Column ss:Width="90"/> <!-- Type -->
-   <Column ss:Width="120"/> <!-- Service Type -->
-   <Column ss:Width="130"/>
-   <Column ss:Width="90"/>
-   <Column ss:Width="200"/>
-   <Column ss:Width="200"/>
+   <Column ss:Width="200"/> <!-- Particulars / Remark -->
    <Column ss:Width="110"/>
    <Column ss:Width="90"/>
    <Column ss:Width="110"/>
@@ -705,25 +706,31 @@ echo '<?mso-application progid="Excel.Sheet"?>' . "\n";
    <!-- Column headers -->
    <Row ss:Height="22">
     <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">SL#</Data></Cell>
-    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String"><?php echo ($pType === 'client') ? 'Invoice Number' : 'PO Number'; ?></Data></Cell>
+    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String"><?php echo ($pType === 'client') ? 'Doc / Invoice No' : 'PO / Document No'; ?></Data></Cell>
     <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Date</Data></Cell>
-    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Period</Data></Cell>
-    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Type</Data></Cell>
-    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Service Type</Data></Cell>
-    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String"><?php echo ($pType === 'client') ? 'Customer PO Number' : 'Inv Number'; ?></Data></Cell>
+    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Service</Data></Cell>
+    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String"><?php echo ($pType === 'client') ? 'Cust PO No' : 'Vendor Inv No'; ?></Data></Cell>
     <Cell ss:StyleID="HeaderCol"><Data ss:Type="String"><?php echo ($pType === 'client') ? 'PO Date' : 'Inv Date'; ?></Data></Cell>
     <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Campaign / Brand</Data></Cell>
-    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Remark / Notes</Data></Cell>
-    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Base Amount</Data></Cell>
-    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Tax (GST)</Data></Cell>
-    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Grand Total</Data></Cell>
-    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String"><?php echo $pType==='client'?'Received':'Paid Out'; ?></Data></Cell>
-    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Running Balance</Data></Cell>
+    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Period</Data></Cell>
+    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Type</Data></Cell>
+    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Particulars / Remark</Data></Cell>
+    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Base Amt (₹)</Data></Cell>
+    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Tax GST (₹)</Data></Cell>
+    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Total Billed (₹)</Data></Cell>
+    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String"><?php echo $pType==='client'?'Received (₹)':'Paid Out (₹)'; ?></Data></Cell>
+    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Balance (₹)</Data></Cell>
    </Row>
 
+   <?php if ($fromDate): ?>
+   <Row>
+    <Cell ss:MergeAcross="13" ss:StyleID="TtlLabel"><Data ss:Type="String">Opening Balance b/f as on <?php echo date('d M Y', strtotime($fromDate)); ?></Data></Cell>
+    <Cell ss:StyleID="<?php echo abs($openingBalance) < 0.01 ? 'TtlBalNil' : ($openingBalance > 0 ? 'TtlBalDue' : 'TtlBalAdv'); ?>"><Data ss:Type="String"><?php echo (abs($openingBalance) < 0.01 ? '₹0.00' : '₹' . number_format(abs($openingBalance), 2) . ' ' . ($openingBalance > 0 ? ($pType === 'client' ? 'DUE' : 'PAYABLE') : 'ADV')); ?></Data></Cell>
+   </Row>
+   <?php endif; ?>
    <!-- Data Rows -->
    <?php
-   $sl = 1; $runBalance = 0;
+   $sl = 1; $runBalance = $openingBalance;
    foreach ($ledger as $row):
        $isPayment = stripos($row['entry_type'], 'Payment') !== false;
        
@@ -776,12 +783,6 @@ echo '<?mso-application progid="Excel.Sheet"?>' . "\n";
     ?></Data></Cell>
     <Cell ss:StyleID="<?php echo $cellStyleCenter; ?>"><Data ss:Type="String"><?php echo date('d M Y', strtotime($row['date'])); ?></Data></Cell>
     <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php 
-        echo (!empty($row['start_date']) && !empty($row['end_date'])) 
-            ? (date('d M Y', strtotime($row['start_date'])) . ' - ' . date('d M Y', strtotime($row['end_date']))) 
-            : ''; 
-    ?></Data></Cell>
-    <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php echo htmlspecialchars($row['entry_type']); ?></Data></Cell>
-    <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php 
         echo htmlspecialchars($row['service_type'] ?? ''); 
     ?></Data></Cell>
     <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php echo htmlspecialchars($row['po_number'] ?? ''); ?></Data></Cell>
@@ -792,6 +793,12 @@ echo '<?mso-application progid="Excel.Sheet"?>' . "\n";
         if (!empty($row['brand_name'])) $cParts[] = trim($row['brand_name']);
         echo htmlspecialchars(implode(' / ', $cParts));
     ?></Data></Cell>
+    <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php 
+        echo (!empty($row['start_date']) && !empty($row['end_date'])) 
+            ? (date('d M Y', strtotime($row['start_date'])) . ' - ' . date('d M Y', strtotime($row['end_date']))) 
+            : ''; 
+    ?></Data></Cell>
+    <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php echo htmlspecialchars($row['entry_type']); ?></Data></Cell>
     <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php echo htmlspecialchars($row['remark'] ?? ''); ?></Data></Cell>
     <Cell ss:StyleID="<?php echo $cellStyleRight; ?>"><?php if (!$isPayment) { ?><Data ss:Type="Number"><?php echo $row['base_amt']; ?></Data><?php } else { ?><Data ss:Type="String">—</Data><?php } ?></Cell>
     <Cell ss:StyleID="<?php echo $cellStyleRight; ?>"><?php if (!$isPayment && $row['tax_amt'] > 0) { ?><Data ss:Type="Number"><?php echo $row['tax_amt']; ?></Data><?php } else { ?><Data ss:Type="String">—</Data><?php } ?></Cell>

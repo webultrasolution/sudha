@@ -3,6 +3,8 @@ $activePage = 'ledger';
 $pageTitle = 'Financials - Account Ledgers';
 include_once __DIR__ . '/../../config/db.php';
 include_once __DIR__ . '/../../includes/functions.php';
+include_once __DIR__ . '/../../includes/outstanding_functions.php';
+include_once __DIR__ . '/../../includes/fy_functions.php';
 
 // Enforce View Permission at Page Level
 requirePermission('financials', 'view');
@@ -11,6 +13,9 @@ include_once __DIR__ . '/../../includes/header.php';
 
 $type = (($_GET['type'] ?? '') === 'vendor') ? 'vendor' : 'client';
 $activeEntityId = $_SESSION['active_entity_id'] ?? null;
+// Period = FY chosen in the header (or ?period=all). Dues from earlier years are carried in as the opening balance.
+$period = statementPeriodFromRequest();
+$byPeriod = (bool)$period['from'];
 
 // Fetch Partners based on type
 $stmt = $pdo->prepare("SELECT id, name, city, gstin, contact_person, phone, email FROM partners WHERE type = ? ORDER BY name ASC");
@@ -24,15 +29,21 @@ $partners = $stmt->fetchAll();
 </div>
 
 <div style="display: flex; gap: 1rem; margin-bottom: 1.5rem;">
-    <a href="?type=client" class="btn" style="flex: 1; text-align: center; padding: 1rem; border-radius: 12px; font-weight: 700; text-decoration: none; border: 2px solid <?php echo $type == 'client' ? 'var(--primary)' : '#e2e8f0'; ?>; background: <?php echo $type == 'client' ? '#f0fdfa' : 'white'; ?>; color: <?php echo $type == 'client' ? 'var(--primary)' : '#64748b'; ?>;">
+    <a href="?type=client<?php echo $byPeriod ? '' : '&period=all'; ?>" class="btn" style="flex: 1; text-align: center; padding: 1rem; border-radius: 12px; font-weight: 700; text-decoration: none; border: 2px solid <?php echo $type == 'client' ? 'var(--primary)' : '#e2e8f0'; ?>; background: <?php echo $type == 'client' ? '#f0fdfa' : 'white'; ?>; color: <?php echo $type == 'client' ? 'var(--primary)' : '#64748b'; ?>;">
         <i class="fas fa-user-tie"></i> CLIENT ACCOUNTS (RECEIVABLES)
     </a>
-    <a href="?type=vendor" class="btn" style="flex: 1; text-align: center; padding: 1rem; border-radius: 12px; font-weight: 700; text-decoration: none; border: 2px solid <?php echo $type == 'vendor' ? 'var(--primary)' : '#e2e8f0'; ?>; background: <?php echo $type == 'vendor' ? '#f0fdfa' : 'white'; ?>; color: <?php echo $type == 'vendor' ? 'var(--primary)' : '#64748b'; ?>;">
+    <a href="?type=vendor<?php echo $byPeriod ? '' : '&period=all'; ?>" class="btn" style="flex: 1; text-align: center; padding: 1rem; border-radius: 12px; font-weight: 700; text-decoration: none; border: 2px solid <?php echo $type == 'vendor' ? 'var(--primary)' : '#e2e8f0'; ?>; background: <?php echo $type == 'vendor' ? '#f0fdfa' : 'white'; ?>; color: <?php echo $type == 'vendor' ? 'var(--primary)' : '#64748b'; ?>;">
         <i class="fas fa-truck-loading"></i> VENDOR ACCOUNTS (PAYABLES)
     </a>
 </div>
 
-<div style="margin-bottom: 1rem; display: flex; justify-content: flex-end;">
+<div style="margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
+    <div style="display: flex; gap: 0.4rem; align-items: center; font-size: 0.8rem; color: #64748b; font-weight: 700;">
+        <span>Period:</span>
+        <a href="?type=<?php echo $type; ?>" style="padding: 0.4rem 0.7rem; border-radius: 8px; text-decoration: none; <?php echo $period['mode'] === 'fy' ? 'background:#0f766e;color:#fff;' : 'background:#f1f5f9;color:#334155;'; ?>"><?php echo fyRange()['label']; ?></a>
+        <a href="?type=<?php echo $type; ?>&period=all" style="padding: 0.4rem 0.7rem; border-radius: 8px; text-decoration: none; <?php echo $period['mode'] === 'all' ? 'background:#0f766e;color:#fff;' : 'background:#f1f5f9;color:#334155;'; ?>">All time</a>
+        <?php if ($byPeriod): ?><span style="font-weight: 600;">&middot; Opening = dues carried in from before <?php echo date('d M Y', strtotime($period['from'])); ?></span><?php endif; ?>
+    </div>
     <input type="text" id="ledgerSearch" placeholder="Search partners..." style="padding: 0.6rem 1rem; border-radius: 8px; border: 1px solid #e2e8f0; width: 300px; font-size: 0.9rem;" onkeyup="filterLedger()">
 </div>
 
@@ -42,81 +53,24 @@ $partners = $stmt->fetchAll();
             <tr style="background: #f8fafc; border-bottom: 2px solid #e2e8f0;">
                 <th style="padding: 1rem; text-align: left; font-size: 0.75rem; text-transform: uppercase; color: #64748b; font-weight: 800;">Name</th>
                 <th style="padding: 1rem; text-align: left; font-size: 0.75rem; text-transform: uppercase; color: #64748b; font-weight: 800;">Location</th>
-                <th style="padding: 1rem; text-align: right; font-size: 0.75rem; text-transform: uppercase; color: #64748b; font-weight: 800;">Total Billed</th>
-                <th style="padding: 1rem; text-align: right; font-size: 0.75rem; text-transform: uppercase; color: #64748b; font-weight: 800;">Total Paid</th>
-                <th style="padding: 1rem; text-align: right; font-size: 0.75rem; text-transform: uppercase; color: #64748b; font-weight: 800;">Net Balance</th>
+                <?php if ($byPeriod): ?>
+                <th style="padding: 1rem; text-align: right; font-size: 0.75rem; text-transform: uppercase; color: #64748b; font-weight: 800;">Opening (b/f)</th>
+                <?php endif; ?>
+                <th style="padding: 1rem; text-align: right; font-size: 0.75rem; text-transform: uppercase; color: #64748b; font-weight: 800;"><?php echo $byPeriod ? 'Billed in FY' : 'Total Billed'; ?></th>
+                <th style="padding: 1rem; text-align: right; font-size: 0.75rem; text-transform: uppercase; color: #64748b; font-weight: 800;"><?php echo $byPeriod ? 'Paid in FY' : 'Total Paid'; ?></th>
+                <th style="padding: 1rem; text-align: right; font-size: 0.75rem; text-transform: uppercase; color: #64748b; font-weight: 800;"><?php echo $byPeriod ? 'Closing Balance' : 'Net Balance'; ?></th>
                 <th style="padding: 1rem; text-align: right; font-size: 0.75rem; text-transform: uppercase; color: #64748b; font-weight: 800;">Action</th>
             </tr>
         </thead>
         <tbody>
             <?php foreach ($partners as $p): 
-                if ($type == 'client') {
-                    if ($activeEntityId) {
-                        // Total Billed to Client (Invoices + Printing POs)
-                        $stmtBilled = $pdo->prepare("
-                            SELECT 
-                                (SELECT COALESCE(SUM(i.total_amount), 0) FROM invoices i JOIN bookings b ON i.booking_id = b.id WHERE b.client_id = ? AND i.approval_status = 'approved' AND i.entity_id = ?)
-                                +
-                                (SELECT COALESCE(SUM(r.rate_per_sqft * COALESCE(s.width, 0) * COALESCE(s.height, 0) * 1.18), 0) FROM client_printing_rates r LEFT JOIN sites s ON r.site_id = s.id LEFT JOIN bookings b ON r.booking_id = b.id WHERE r.client_id = ? AND r.is_final_invoice = 1 AND r.approval_status = 'approved' AND b.entity_id = ?)
-                                +
-                                (SELECT COALESCE(SUM(m.rate_per_sqft * COALESCE(s.width, 0) * COALESCE(s.height, 0) * 1.18), 0) FROM client_mounting_rates m LEFT JOIN sites s ON m.site_id = s.id LEFT JOIN bookings b ON m.booking_id = b.id WHERE m.client_id = ? AND m.is_final_invoice = 1 AND m.approval_status = 'approved' AND b.entity_id = ?)
-                        ");
-                        $stmtBilled->execute([$p['id'], $activeEntityId, $p['id'], $activeEntityId, $p['id'], $activeEntityId]);
-                        
-                        // Total Paid by Client (Receivables)
-                        $stmtPaid = $pdo->prepare("SELECT SUM(amount) FROM payments WHERE partner_id = ? AND type = 'receivable' AND (approval_status = 'approved' OR approval_status IS NULL OR approval_status = '') AND entity_id = ?");
-                        $stmtPaid->execute([$p['id'], $activeEntityId]);
-                    } else {
-                        // Total Billed to Client (Invoices + Printing POs)
-                        $stmtBilled = $pdo->prepare("
-                            SELECT 
-                                (SELECT COALESCE(SUM(i.total_amount), 0) FROM invoices i JOIN bookings b ON i.booking_id = b.id WHERE b.client_id = ? AND i.approval_status = 'approved')
-                                +
-                                (SELECT COALESCE(SUM(r.rate_per_sqft * COALESCE(s.width, 0) * COALESCE(s.height, 0) * 1.18), 0) FROM client_printing_rates r LEFT JOIN sites s ON r.site_id = s.id WHERE r.client_id = ? AND r.is_final_invoice = 1 AND r.approval_status = 'approved')
-                                +
-                                (SELECT COALESCE(SUM(m.rate_per_sqft * COALESCE(s.width, 0) * COALESCE(s.height, 0) * 1.18), 0) FROM client_mounting_rates m LEFT JOIN sites s ON m.site_id = s.id WHERE m.client_id = ? AND m.is_final_invoice = 1 AND m.approval_status = 'approved')
-                        ");
-                        $stmtBilled->execute([$p['id'], $p['id'], $p['id']]);
-                        
-                        // Total Paid by Client (Receivables)
-                        $stmtPaid = $pdo->prepare("SELECT SUM(amount) FROM payments WHERE partner_id = ? AND type = 'receivable' AND (approval_status = 'approved' OR approval_status IS NULL OR approval_status = '')");
-                        $stmtPaid->execute([$p['id']]);
-                    }
-                    $totalBilled = $stmtBilled->fetchColumn() ?: 0;
-                    $totalPaid = $stmtPaid->fetchColumn() ?: 0;
-                } else {
-                    if ($activeEntityId) {
-                        // Total Billed by Vendor (Purchase Orders and Printing POs)
-                        $stmtBilled = $pdo->prepare("
-                            SELECT 
-                                (SELECT COALESCE(SUM(COALESCE(NULLIF(total_amount, 0), po_amount + COALESCE(cgst_amount,0) + COALESCE(sgst_amount,0) + COALESCE(igst_amount,0))), 0) FROM purchase_orders WHERE vendor_id = ? AND type != 'printing' AND approval_status = 'approved' AND vendor_invoice_approval_status = 'approved' AND entity_id = ?)
-                                +
-                                (SELECT COALESCE(SUM(r.rate_per_sqft * COALESCE(s.width, 0) * COALESCE(s.height, 0)), 0) FROM vendor_printing_rates r LEFT JOIN sites s ON r.site_id = s.id WHERE r.vendor_id = ? AND r.po_number IN (SELECT po_number FROM purchase_orders WHERE type = 'printing' AND approval_status = 'approved' AND entity_id = ?))
-                        ");
-                        $stmtBilled->execute([$p['id'], $activeEntityId, $p['id'], $activeEntityId]);
-                        
-                        // Total Paid to Vendor (Payables)
-                        $stmtPaid = $pdo->prepare("SELECT SUM(amount) FROM payments WHERE partner_id = ? AND type = 'payable' AND (approval_status = 'approved' OR approval_status IS NULL OR approval_status = '') AND entity_id = ?");
-                        $stmtPaid->execute([$p['id'], $activeEntityId]);
-                    } else {
-                        // Total Billed by Vendor (Purchase Orders and Printing POs)
-                        $stmtBilled = $pdo->prepare("
-                            SELECT 
-                                (SELECT COALESCE(SUM(COALESCE(NULLIF(total_amount, 0), po_amount + COALESCE(cgst_amount,0) + COALESCE(sgst_amount,0) + COALESCE(igst_amount,0))), 0) FROM purchase_orders WHERE vendor_id = ? AND type != 'printing' AND approval_status = 'approved' AND vendor_invoice_approval_status = 'approved')
-                                +
-                                (SELECT COALESCE(SUM(r.rate_per_sqft * COALESCE(s.width, 0) * COALESCE(s.height, 0)), 0) FROM vendor_printing_rates r LEFT JOIN sites s ON r.site_id = s.id WHERE r.vendor_id = ? AND (r.po_number IS NULL OR r.po_number IN (SELECT po_number FROM purchase_orders WHERE type = 'printing' AND approval_status = 'approved')))
-                        ");
-                        $stmtBilled->execute([$p['id'], $p['id']]);
-                        
-                        // Total Paid to Vendor (Payables)
-                        $stmtPaid = $pdo->prepare("SELECT SUM(amount) FROM payments WHERE partner_id = ? AND type = 'payable' AND (approval_status = 'approved' OR approval_status IS NULL OR approval_status = '')");
-                        $stmtPaid->execute([$p['id']]);
-                    }
-                    $totalBilled = $stmtBilled->fetchColumn() ?: 0;
-                    $totalPaid = $stmtPaid->fetchColumn() ?: 0;
-                }
-
-                $balance = $totalBilled - $totalPaid;
+                // Same bills, payments and filters as the party ledger (partner_ledger.php), so these totals always
+                // match that ledger's TOTAL BILLED / RECEIVED / OUTSTANDING cards (see includes/outstanding_functions.php)
+                $ledgerTotals = getOutstandingStatement($pdo, $p['id'], $type, $activeEntityId, 0, null, $period['from'], $period['to']);
+                $opening = $byPeriod ? $ledgerTotals['period']['opening'] : 0;
+                $totalBilled = $byPeriod ? $ledgerTotals['period']['billed'] : $ledgerTotals['billed'];
+                $totalPaid = $byPeriod ? $ledgerTotals['period']['received'] : $ledgerTotals['received'];
+                $balance = $opening + $totalBilled - $totalPaid;
             ?>
             <tr class="ledger-row" style="background: #fff; border-bottom: 1px solid #f1f5f9;">
                 <td style="padding: 1rem;">
@@ -143,10 +97,14 @@ $partners = $stmt->fetchAll();
                     </div>
                 </td>
                 <td style="padding: 1rem; color: #64748b; font-weight: 500;"><?php echo $p['city']; ?></td>
+                <?php if ($byPeriod): ?>
+                <td style="padding: 1rem; text-align: right; font-weight: 600; color: #6366f1;"><?php echo formatCurrency(abs($opening)); ?><?php echo $opening < -0.009 ? ' ADV' : ''; ?></td>
+                <?php endif; ?>
                 <td style="padding: 1rem; text-align: right; font-weight: 600; color: #475569;"><?php echo formatCurrency($totalBilled); ?></td>
+                <td style="padding: 1rem; text-align: right; font-weight: 600; color: #059669;"><?php echo formatCurrency($totalPaid); ?></td>
                 <td style="padding: 1rem; text-align: right; font-weight: 800; color: <?php echo abs($balance) < 0.01 ? '#64748b' : ($balance > 0 ? '#e11d48' : '#059669'); ?>;">
                     <?php if (abs($balance) < 0.01): ?>
-                        ₹0.00
+                        <?php echo formatCurrency(0); ?>
                     <?php elseif ($balance > 0): ?>
                         <?php echo formatCurrency($balance); ?> <?php echo ($type == 'client' ? 'DUE' : 'PAYABLE'); ?>
                     <?php else: ?>
@@ -154,7 +112,7 @@ $partners = $stmt->fetchAll();
                     <?php endif; ?>
                 </td>
                 <td style="padding: 1rem; text-align: right;">
-                    <a href="partner_ledger.php?partner_id=<?php echo $p['id']; ?>" class="btn-sm" style="text-decoration: none; background: #0f172a; color: white; padding: 0.5rem 1rem; border-radius: 8px; font-size: 0.7rem; font-weight: 700;">
+                    <a href="partner_ledger.php?partner_id=<?php echo $p['id']; ?><?php echo $byPeriod ? '' : '&period=all'; ?>" class="btn-sm" style="text-decoration: none; background: #0f172a; color: white; padding: 0.5rem 1rem; border-radius: 8px; font-size: 0.7rem; font-weight: 700;">
                         OPEN STATEMENT
                     </a>
                 </td>
@@ -162,7 +120,7 @@ $partners = $stmt->fetchAll();
             <?php endforeach; ?>
             <?php if (empty($partners)): ?>
                 <tr>
-                    <td colspan="6" style="padding: 3rem; text-align: center; color: #94a3b8; font-weight: 500;">No <?php echo $type; ?> records found.</td>
+                    <td colspan="<?php echo $byPeriod ? 7 : 6; ?>" style="padding: 3rem; text-align: center; color: #94a3b8; font-weight: 500;">No <?php echo $type; ?> records found.</td>
                 </tr>
             <?php endif; ?>
         </tbody>

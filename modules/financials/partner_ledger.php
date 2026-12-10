@@ -2,6 +2,7 @@
 $activePage = 'ledger';
 include_once __DIR__ . '/../../config/db.php';
 include_once __DIR__ . '/../../includes/functions.php';
+include_once __DIR__ . '/../../includes/fy_functions.php';
 
 // Enforce View Permission at Page Level
 requirePermission('financials', 'view');
@@ -264,6 +265,19 @@ foreach ($payments as $pay) {
     $ledgerEntries[] = $pay;
 }
 
+// Statement period (default: the FY chosen in the header). Everything dated before it is carried in as
+// the opening balance, so a party's dues roll into the next FY; entries after it are left out.
+$period = statementPeriodFromRequest();
+$periodSplit = splitLedgerByPeriod($ledgerEntries, $period['from'], $period['to'],
+    fn($e) => $e['date'] ?? '',
+    function ($e) {
+        if ($e['type'] === 'invoice' || $e['type'] === 'po') return (float)$e['total_amt'];
+        if ($e['type'] === 'payment' && ($e['approval_status'] === 'approved' || empty($e['approval_status']))) return -(float)$e['total_amt'];
+        return 0;
+    });
+$openingBalance = $periodSplit['opening'];
+$ledgerEntries = $periodSplit['entries'];
+
 // Group payments directly below their parent invoices/POs, and sort other entries chronologically
 $parents = [];
 $payments = [];
@@ -355,9 +369,9 @@ foreach ($ledgerEntries as $item) {
         }
     }
 }
-$outstanding = $totalInvoiced - $totalReceived;
+$outstanding = $openingBalance + $totalInvoiced - $totalReceived; // closing balance of the period
 
-$balance = 0;
+$balance = $openingBalance;
 $balanceLabel = $pType == 'client' ? 'DUE' : 'PAYABLE';
 ?>
 
@@ -388,6 +402,17 @@ $balanceLabel = $pType == 'client' ? 'DUE' : 'PAYABLE';
         <button onclick="exportExcel()" class="btn" style="background: white; border: 1px solid #cbd5e1; color: #334155; padding: 0.5rem 0.85rem; border-radius: 8px; font-weight: 700; display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; font-size: 0.82rem; box-shadow: 0 1px 2px rgba(0,0,0,0.04);">
             <i class="fas fa-file-excel" style="color: #10b981;"></i> Export Excel
         </button>
+        <?php if (in_array($pType, ['client', 'vendor'], true)): ?>
+        <!-- Outstanding statement: only unpaid / part-paid bills (client reminders / vendor payables). Full ledger exports above are unchanged. -->
+        <a href="outstanding_statement.php?partner_id=<?php echo $partner_id; ?>" target="_blank" class="btn" title="Statement of only the bills that still have a balance"
+           style="background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; padding: 0.5rem 0.85rem; border-radius: 8px; font-weight: 800; display: inline-flex; align-items: center; gap: 0.4rem; text-decoration: none; font-size: 0.82rem;">
+            <i class="fas fa-file-invoice-dollar"></i> Outstanding PDF
+        </a>
+        <a href="outstanding_statement.php?partner_id=<?php echo $partner_id; ?>&format=excel" class="btn" title="Excel of only the bills that still have a balance"
+           style="background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; padding: 0.5rem 0.85rem; border-radius: 8px; font-weight: 800; display: inline-flex; align-items: center; gap: 0.4rem; text-decoration: none; font-size: 0.82rem;">
+            <i class="fas fa-file-excel"></i> Outstanding Excel
+        </a>
+        <?php endif; ?>
         <button onclick="window.print()" class="btn" style="background: white; border: 1px solid #cbd5e1; color: #334155; padding: 0.5rem 0.85rem; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 0.82rem; display: inline-flex; align-items: center; gap: 0.4rem; box-shadow: 0 1px 2px rgba(0,0,0,0.04);">
             <i class="fas fa-print"></i> Print Statement
         </button>
@@ -404,20 +429,27 @@ $balanceLabel = $pType == 'client' ? 'DUE' : 'PAYABLE';
 
 <?php
 $isAdvance = $outstanding < 0;
-$outstandingCardTitle = $isAdvance ? 'Advance Balance' : 'Outstanding';
+$outstandingCardTitle = ($isAdvance ? 'Advance Balance' : 'Outstanding') . ($period['to'] && $period['to'] < date('Y-m-d') ? ' as of ' . date('d M Y', strtotime($period['to'])) : '');
 $outstandingCardBorder = $isAdvance ? '#10b981' : ($outstanding > 0 ? '#ef4444' : '#10b981');
 $outstandingCardBg = $isAdvance ? '#ecfdf5' : ($outstanding > 0 ? '#fff5f5' : '#ffffff');
 $outstandingCardColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#b91c1c' : '#1e293b');
 $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef4444' : '#64748b');
 ?>
 <!-- Summary Cards -->
-<div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-bottom: 1.5rem;">
+<div style="font-size: 0.78rem; color: #64748b; font-weight: 700; margin-bottom: 0.5rem;"><i class="far fa-calendar-alt"></i> Statement period: <?php echo htmlspecialchars($period['label']); ?><?php if ($period['from']): ?> &middot; dues before <?php echo date('d M Y', strtotime($period['from'])); ?> are carried in as the opening balance<?php endif; ?></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
+    <?php if ($period['from']): ?>
+    <div class="card" style="padding: 1rem 1.25rem; border-left: 4px solid #6366f1; border-radius: 12px; box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
+        <div style="font-size: 0.7rem; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">Opening Balance (b/f)</div>
+        <div style="font-size: 1.4rem; font-weight: 900; color: #1e293b; margin-top: 0.25rem;"><?php echo formatCurrency(abs($openingBalance)); ?> <span style="font-size: 0.7rem; font-weight: 800; color: #64748b;"><?php echo $openingBalance > 0 ? ($pType == 'client' ? 'DUE' : 'PAYABLE') : ($openingBalance < 0 ? 'ADV' : ''); ?></span></div>
+    </div>
+    <?php endif; ?>
     <div class="card" style="padding: 1rem 1.25rem; border-left: 4px solid #f59e0b; border-radius: 12px; box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
-        <div style="font-size: 0.7rem; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">Total Billed</div>
+        <div style="font-size: 0.7rem; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;"><?php echo $period['from'] ? 'Billed in Period' : 'Total Billed'; ?></div>
         <div style="font-size: 1.4rem; font-weight: 900; color: #1e293b; margin-top: 0.25rem;"><?php echo formatCurrency($totalInvoiced); ?></div>
     </div>
     <div class="card" style="padding: 1rem 1.25rem; border-left: 4px solid #10b981; border-radius: 12px; box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
-        <div style="font-size: 0.7rem; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;"><?php echo ($pType == 'client') ? 'Total Received' : 'Total Paid'; ?></div>
+        <div style="font-size: 0.7rem; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;"><?php echo $period['from'] ? (($pType == 'client') ? 'Received in Period' : 'Paid in Period') : (($pType == 'client') ? 'Total Received' : 'Total Paid'); ?></div>
         <div style="font-size: 1.4rem; font-weight: 900; color: #1e293b; margin-top: 0.25rem;"><?php echo formatCurrency($totalReceived); ?></div>
     </div>
     <div class="card" style="padding: 1rem 1.25rem; border-left: 4px solid <?php echo $outstandingCardBorder; ?>; background: <?php echo $outstandingCardBg; ?>; border-radius: 12px; box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
@@ -436,9 +468,12 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
     <div style="display: flex; gap: 1.25rem; align-items: center; flex-wrap: wrap;">
         <div style="display: flex; gap: 0.4rem; align-items: center;">
             <label style="font-size: 0.78rem; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.3px;">Date:</label>
-            <input type="date" id="filterFromDate" onchange="filterLedger()" style="padding: 0.45rem 0.6rem; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 0.82rem; font-family: inherit; background: #f8fafc;">
+            <input type="date" id="filterFromDate" value="<?php echo htmlspecialchars($period['from'] ?? ''); ?>" onchange="applyLedgerPeriod()" style="padding: 0.45rem 0.6rem; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 0.82rem; font-family: inherit; background: #f8fafc;">
             <span style="font-weight: 700; color: #94a3b8; font-size: 0.8rem;">to</span>
-            <input type="date" id="filterToDate" onchange="filterLedger()" style="padding: 0.45rem 0.6rem; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 0.82rem; font-family: inherit; background: #f8fafc;">
+            <input type="date" id="filterToDate" value="<?php echo htmlspecialchars($period['to'] ?? ''); ?>" onchange="applyLedgerPeriod()" style="padding: 0.45rem 0.6rem; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 0.82rem; font-family: inherit; background: #f8fafc;">
+            <?php $fyNow = fyRange(); ?>
+            <a href="?partner_id=<?php echo $partner_id; ?>" style="font-size: 0.75rem; font-weight: 700; padding: 0.4rem 0.6rem; border-radius: 8px; text-decoration: none; <?php echo $period['mode'] === 'fy' ? 'background:#0f766e;color:#fff;' : 'background:#f1f5f9;color:#334155;'; ?>"><?php echo $fyNow['label']; ?></a>
+            <a href="?partner_id=<?php echo $partner_id; ?>&period=all" style="font-size: 0.75rem; font-weight: 700; padding: 0.4rem 0.6rem; border-radius: 8px; text-decoration: none; <?php echo $period['mode'] === 'all' ? 'background:#0f766e;color:#fff;' : 'background:#f1f5f9;color:#334155;'; ?>">All time</a>
         </div>
         
         <?php
@@ -468,6 +503,12 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
             <i class="fas fa-search" style="position: absolute; left: 10px; color: #94a3b8; font-size: 0.8rem;"></i>
             <input type="text" id="ledgerSearch" placeholder="Search transactions..." style="padding: 0.45rem 0.75rem 0.45rem 2rem; border-radius: 8px; border: 1px solid #cbd5e1; width: 220px; font-size: 0.82rem; font-family: inherit; background: #f8fafc;" onkeyup="filterLedger()">
         </div>
+        <?php if (in_array($pType, ['client', 'vendor'], true)): ?>
+        <div id="ledgerViewToggle" role="group" aria-label="Ledger view" style="display: inline-flex; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; font-size: 0.78rem; font-weight: 700;">
+            <button type="button" data-view="all" onclick="setLedgerView('all')" style="border: none; padding: 0.45rem 0.75rem; cursor: pointer; font: inherit; background: #0f766e; color: #fff;">All Transactions</button>
+            <button type="button" data-view="outstanding" onclick="setLedgerView('outstanding')" style="border: none; padding: 0.45rem 0.75rem; cursor: pointer; font: inherit; background: #fff; color: #475569;">Outstanding Only</button>
+        </div>
+        <?php endif; ?>
     </div>
     
     <div style="display: flex; gap: 0.5rem; align-items: center;">
@@ -476,7 +517,7 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
                 <i class="fas fa-layer-group"></i> Pay Selected Bills (<span id="bulkSelectedCount">0</span>)
             </button>
         <?php endif; ?>
-        <button type="button" onclick="document.getElementById('filterFromDate').value=''; document.getElementById('filterToDate').value=''; document.getElementById('filterCampaign').value=''; document.getElementById('ledgerSearch').value=''; filterLedger();" class="btn" style="background: #f1f5f9; border: 1px solid #cbd5e1; color: #475569; padding: 0.45rem 0.75rem; border-radius: 8px; font-size: 0.78rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem;">
+        <button type="button" onclick="window.location.href='?partner_id=<?php echo $partner_id; ?>';" class="btn" style="background: #f1f5f9; border: 1px solid #cbd5e1; color: #475569; padding: 0.45rem 0.75rem; border-radius: 8px; font-size: 0.78rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem;">
             <i class="fas fa-undo"></i> Reset
         </button>
     </div>
@@ -484,6 +525,11 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
 
 <div class="card" style="padding: 0; overflow: hidden; border-radius: 12px; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); width: 100%;">
     <div style="overflow-x: auto; width: 100%;">
+        <style>
+            /* Long headings ("Customer PO Number", "Actual Balance") wrap to two lines instead of widening the table */
+            #ledgerTable thead th { white-space: normal !important; line-height: 1.3; vertical-align: bottom; }
+            #ledgerTable tbody td { vertical-align: middle; }
+        </style>
         <table class="table" id="ledgerTable" style="margin: 0; width: 100%; min-width: 1000px; border-collapse: collapse;">
         <thead>
             <tr style="background: #f8fafc; border-bottom: 2px solid #e2e8f0;">
@@ -509,6 +555,18 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
             </tr>
         </thead>
         <tbody>
+            <?php if ($period['from']): ?>
+            <tr class="opening-row" style="background: #eef2ff; border-bottom: 1px solid #e0e7ff;">
+                <td colspan="<?php echo ($pType === 'vendor' && canAdd('financials')) ? '13' : '12'; ?>" style="padding: 0.7rem 0.75rem; font-weight: 800; color: #3730a3; font-size: 0.78rem;">
+                    Opening Balance b/f as on <?php echo date('d M Y', strtotime($period['from'])); ?>
+                    <span style="font-weight: 600; color: #6366f1; font-size: 0.72rem;">(all bills less payments before this date)</span>
+                </td>
+                <td style="padding: 0.7rem 0.5rem; text-align: right; font-weight: 900; font-size: 0.82rem; color: <?php echo $openingBalance > 0 ? '#e11d48' : '#059669'; ?>; white-space: nowrap;">
+                    <?php echo formatCurrency(abs($openingBalance)); ?> <span style="font-size: 0.65rem; font-weight: 800;"><?php echo $openingBalance > 0 ? ($pType == 'client' ? 'DUE' : 'PAYABLE') : ($openingBalance < 0 ? 'ADV' : ''); ?></span>
+                </td>
+                <td class="no-print"></td>
+            </tr>
+            <?php endif; ?>
             <?php foreach ($ledgerEntries as $item): 
                 // Check if payment is linked to any Invoice or PO, or if it explicitly mentions "Against" in remarks
                 $isLinkedPayment = false;
@@ -545,7 +603,10 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
                 $combinedCampaignBrand = implode(' / ', $parts);
             ?>
             <?php if (true): // Display all entries including linked payments ?>
-            <tr style="background: <?php echo $item['type'] === 'booking' ? '#f8fafc' : '#fff'; ?>; border-bottom: 1px solid #f1f5f9;">
+            <tr style="background: <?php echo $item['type'] === 'booking' ? '#f8fafc' : '#fff'; ?>; border-bottom: 1px solid #f1f5f9;"
+                <?php // "Outstanding Only" view: bills with a balance, plus the payments made against them
+                if ($item['type'] === 'invoice' || $item['type'] === 'po') echo ' data-os-bill="' . (int)$item['id'] . '" data-os-open="' . ($rowOutstanding > 0.009 ? 1 : 0) . '"';
+                elseif ($item['type'] === 'payment') echo ' data-os-parent="' . (int)($pType === 'vendor' ? ($item['proposal_id'] ?? 0) : ($item['invoice_id'] ?? 0)) . '"'; ?>>
                 <?php if ($pType === 'vendor' && canAdd('financials')): ?>
                     <td style="padding: 0.65rem 0.5rem; text-align: center;" class="no-print">
                         <?php if ($item['type'] === 'po' && $rowOutstanding > 0): ?>
@@ -565,9 +626,9 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
                         <?php endif; ?>
                     </td>
                 <?php endif; ?>
-                <td style="padding: 0.65rem 0.5rem; white-space: nowrap;">
-                    <div style="font-weight: 700; color: #0f172a; font-size: 0.82rem;">
-                        <?php 
+                <td style="padding: 0.65rem 0.5rem; min-width: 170px; max-width: 240px;">
+                    <div style="font-weight: 700; color: #0f172a; font-size: 0.82rem; white-space: nowrap;">
+                        <?php
                         if ($item['type'] === 'payment') {
                             if ($pType === 'client' && !empty($item['invoice_number'])) {
                                 echo 'pay Against ' . htmlspecialchars($item['invoice_number']);
@@ -624,7 +685,8 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
                 <td style="padding: 0.65rem 0.5rem; color: #475569; font-size: 0.8rem; white-space: nowrap;">
                     <?php 
                     if (!empty($item['start_date']) && !empty($item['end_date'])) {
-                        echo date('d M Y', strtotime($item['start_date'])) . ' - ' . date('d M Y', strtotime($item['end_date']));
+                        // Two lines (from / to) so the period column stays narrow
+                        echo date('d M Y', strtotime($item['start_date'])) . '<div style="font-size: 0.72rem; color: #94a3b8;">to ' . date('d M Y', strtotime($item['end_date'])) . '</div>';
                     } else {
                         echo '-';
                     }
@@ -646,7 +708,7 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
                         <?php endif; ?>
                     <?php endif; ?>
                 </td>
-                <td style="padding: 0.65rem 0.5rem; font-weight: 700; color: #0f172a; font-size: 0.8rem; white-space: nowrap;">
+                <td style="padding: 0.65rem 0.5rem; font-weight: 700; color: #0f172a; font-size: 0.8rem; min-width: 120px; max-width: 150px; overflow-wrap: anywhere;">
                     <?php echo !empty($item['po_number']) ? htmlspecialchars($item['po_number']) : '<span style="color: #cbd5e1;">-</span>'; ?>
                 </td>
                 <td style="padding: 0.65rem 0.5rem; text-align: center; white-space: nowrap;">
@@ -968,6 +1030,16 @@ function exportExcel() {
     window.location.href = url;
 }
 
+// Statement period is applied on the server, so the opening balance and running balance stay correct
+function applyLedgerPeriod() {
+    const f = document.getElementById('filterFromDate').value, t = document.getElementById('filterToDate').value;
+    const q = new URLSearchParams({ partner_id: '<?php echo $partner_id; ?>' });
+    if (f) q.set('from_date', f);
+    if (t) q.set('to_date', t);
+    if (!f && !t) q.set('period', 'all');
+    window.location.search = q.toString();
+}
+
 function filterLedger() {
     const input = document.getElementById('ledgerSearch');
     const filter = input.value.toLowerCase();
@@ -986,6 +1058,7 @@ function filterLedger() {
     for (let i = 1; i < tr.length - 1; i++) { // Skip header and footer
         const td = tr[i].getElementsByTagName('td');
         if (!td || td.length === 0) continue;
+        if (tr[i].classList.contains('opening-row')) continue; // always show the brought-forward line
         
         let txtValue = "";
         for (let j = 0; j < td.length; j++) {
@@ -2417,7 +2490,7 @@ function triggerDesktopLedgerWhatsAppShare(pdfBlob, pdfFileName, phoneFormatted,
 ━━━━━━━━━━━━━━━━━━━━━━━━
 Dear *${partnerName}*,
 
-Please find the official Statement of Accounts from *Sudha Creative & Advertising (OPC) Private Limited*.
+Please find the official Statement of Accounts from *<?php $activeCo = resolveCompanyDetails(); echo addslashes($activeCo['name']); ?>*.
 
 📊 *Account Summary:*
 • Period: *${periodText}*
@@ -2431,7 +2504,7 @@ ${stmtOnlineUrl}
 *(Note: The Statement PDF has also been downloaded to your computer and can be attached here directly)*
 
 Regards,
-*Accounts Dept - Sudha Creative*`;
+*Accounts Dept - <?php echo addslashes($activeCo['name']); ?>*`;
 
     let waUrl = '';
     if (target === 'app') {
@@ -2466,5 +2539,64 @@ Regards,
 <!-- Include html2canvas & jsPDF for PDF generation -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<?php if (in_array($pType, ['client', 'vendor'], true)):
+    // "All Transactions | Outstanding Only" view + exports that follow it
+    include_once __DIR__ . '/../../includes/outstanding_functions.php';
+    $osSummary = getOutstandingStatement($pdo, $partner_id, $pType, $activeEntityId, 30);
+    $osWord = $pType === 'vendor' ? 'payable' : 'due';
+    $osBanner = '<i class="fas fa-filter"></i> Outstanding only: <strong>' . count($osSummary['bills']) . '</strong> bill' . (count($osSummary['bills']) == 1 ? '' : 's')
+        . ' with a balance — balance ' . $osWord . ' <strong>' . formatCurrency($osSummary['total_due']) . '</strong>'
+        . ($osSummary['credits'] > 0 ? ' · less on-account ' . formatCurrency($osSummary['credits']) . ' · net <strong>' . formatCurrency($osSummary['net_outstanding']) . '</strong>' : '')
+        . ' &nbsp;<a href="outstanding_statement.php?partner_id=' . (int)$partner_id . '" target="_blank" style="color: #9a3412; text-decoration: underline;">Open statement</a>';
+?>
+<style>#ledgerTable tr.os-hidden, #ledgerTable tfoot.os-hidden { display: none !important; }</style>
+<script>
+(function () {
+    let view = 'all';
+    const statementUrl = 'outstanding_statement.php?partner_id=<?php echo (int)$partner_id; ?>';
+    const table = document.getElementById('ledgerTable');
+    if (!table) return;
+    const banner = document.createElement('div');
+    banner.style.cssText = 'display:none; margin: 0 0 0.75rem; padding: 0.7rem 1rem; border-radius: 10px; background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; font-size: 0.85rem;';
+    banner.innerHTML = <?php echo json_encode($osBanner, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT); ?>;
+    const card = table.closest('.card') || table;
+    card.parentNode.insertBefore(banner, card);
+
+    window.setLedgerView = function (v) {
+        view = v === 'outstanding' ? 'outstanding' : 'all';
+        const openBills = new Set([...table.querySelectorAll('tr[data-os-bill][data-os-open="1"]')].map(r => r.dataset.osBill));
+        table.querySelectorAll('tbody tr').forEach(r => {
+            let hide = false;
+            if (view === 'outstanding') {
+                if (r.dataset.osBill !== undefined) hide = r.dataset.osOpen !== '1';
+                else if (r.dataset.osParent !== undefined) hide = !openBills.has(r.dataset.osParent);
+                else hide = true;   // other rows (e.g. unlinked payments) belong to the full ledger view
+            }
+            r.classList.toggle('os-hidden', hide);
+        });
+        const foot = table.querySelector('tfoot');
+        if (foot) foot.classList.toggle('os-hidden', view === 'outstanding');   // full-ledger totals
+        banner.style.display = view === 'outstanding' ? 'block' : 'none';
+        document.querySelectorAll('#ledgerViewToggle button').forEach(b => {
+            const on = b.dataset.view === view;
+            b.style.background = on ? '#0f766e' : '#fff';
+            b.style.color = on ? '#fff' : '#475569';
+        });
+    };
+
+    // The existing Export PDF / Excel buttons follow the selected view (their own code is unchanged)
+    const fullPdf = window.exportPDF, fullExcel = window.exportExcel;
+    window.exportPDF = function () {
+        if (view === 'outstanding') { window.open(statementUrl, '_blank'); return; }
+        return fullPdf.apply(this, arguments);
+    };
+    window.exportExcel = function () {
+        if (view === 'outstanding') { window.location.href = statementUrl + '&format=excel'; return; }
+        return fullExcel.apply(this, arguments);
+    };
+})();
+</script>
+<?php endif; ?>
 
 <?php include_once __DIR__ . '/../../includes/footer.php'; ?>
