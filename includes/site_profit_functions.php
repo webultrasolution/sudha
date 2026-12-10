@@ -3,8 +3,10 @@
  * Site contribution (profit) for every site in one go, using exactly the rules of the per-site P&L
  * (modules/inventory/site_financials.php), so the ranking and a site's own P&L page show the same numbers:
  *   revenue   = invoice base amount: the site's booking lines on bookings with an approved tax invoice / quotation
- *               (invoice date in range; GST not included)
- *   costs     = co-vendor PO lines on the site, base amount (PO created date) + vendor printing POs (rate x site sqft, created date)
+ *               (GST not included). With a range, only the booking days inside it count, pro rata
+ *               (a line without a period counts on its invoice date)
+ *   costs     = co-vendor PO lines on the site, base amount, pro rata for the PO line days inside the range (no period: PO date)
+ *             + vendor printing POs (rate x site sqft, created date)
  *             + landlord rent of own (HA) sites, pro rata for the days in range
  *             + Flex Mounting cost on the site (approved entries, entry date)
  *   profit    = revenue - costs; margin = profit / revenue
@@ -39,6 +41,28 @@ function siteBookingCostsWithoutPO(PDO $pdo, $from = null, $to = null, $siteId =
     return $st->fetchAll(PDO::FETCH_ASSOC);
 }
 
+/**
+ * Per site: SUM of $t.$col and COUNT(DISTINCT $countCol) over $from (tables). With a range, each line keeps only the days
+ * of its period ($t.start_date..$t.end_date) inside the range, its amount scaled by those days (rounded per line, as on
+ * the site P&L page); lines without a valid period count in full when $dateCol is inside the range.
+ */
+function siteSumByPeriod(PDO $pdo, $from_sql, $t, $col, $dateCol, $countCol, $from, $to) {
+    if (!($from && $to)) {
+        return $pdo->query("SELECT $t.site_id, COALESCE(SUM($t.$col), 0), COUNT(DISTINCT $countCol) FROM $from_sql GROUP BY 1")->fetchAll(PDO::FETCH_NUM);
+    }
+    $valid = "($t.start_date IS NOT NULL AND $t.end_date IS NOT NULL AND $t.start_date > '0000-00-00' AND $t.end_date >= $t.start_date)";
+    $st = $pdo->prepare("SELECT $t.site_id,
+            COALESCE(SUM(CASE WHEN $valid
+                THEN ROUND($t.$col * (DATEDIFF(LEAST($t.end_date, ?), GREATEST($t.start_date, ?)) + 1) / (DATEDIFF($t.end_date, $t.start_date) + 1), 2)
+                ELSE $t.$col END), 0),
+            COUNT(DISTINCT $countCol)
+        FROM $from_sql
+        WHERE ($valid AND $t.start_date <= ? AND $t.end_date >= ?) OR (NOT $valid AND DATE($dateCol) BETWEEN ? AND ?)
+        GROUP BY 1");
+    $st->execute([$to, $from, $to, $from, $from, $to]);
+    return $st->fetchAll(PDO::FETCH_NUM);
+}
+
 function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = null, $q = '') {
     $range = ($from && $to);
     $sites = $pdo->query("SELECT s.id, s.site_code, s.name, s.location, s.city, s.district, s.type, s.owner_type, s.width, s.height, s.sqft, p.name AS vendor_name
@@ -53,12 +77,14 @@ function getSiteContributions(PDO $pdo, $from = null, $to = null, $ownerType = n
         $st->execute($range ? [$from, $to] : []);
         return $st->fetchAll(PDO::FETCH_NUM);
     };
-    // Revenue only from invoiced bookings (approved tax invoice or quotation), on the invoice date
-    foreach ($grab("SELECT bi.site_id, COALESCE(SUM(bi.amount), 0), COUNT(DISTINCT b.id) FROM booking_items bi JOIN bookings b ON b.id = bi.booking_id JOIN partners c ON c.id = b.client_id
-                    JOIN invoices i ON i.booking_id = b.id AND i.type = 'tax' AND i.approval_status = 'approved' WHERE 1=1", 'COALESCE(i.invoice_date, i.created_at)') as [$sid, $amt, $n]) {
+    // Revenue only from invoiced bookings (approved tax invoice or quotation); with a range, the booking days inside it
+    foreach (siteSumByPeriod($pdo, "booking_items bi JOIN bookings b ON b.id = bi.booking_id JOIN partners c ON c.id = b.client_id
+                    JOIN invoices i ON i.booking_id = b.id AND i.type = 'tax' AND i.approval_status = 'approved'",
+                    'bi', 'amount', 'COALESCE(i.invoice_date, i.created_at)', 'b.id', $from, $to) as [$sid, $amt, $n]) {
         if (isset($rows[$sid])) { $rows[$sid]['revenue'] = floatval($amt); $rows[$sid]['bookings'] = intval($n); }
     }
-    foreach ($grab("SELECT pi.site_id, COALESCE(SUM(pi.cost), 0) FROM po_items pi JOIN purchase_orders po ON po.id = pi.po_id JOIN partners v ON v.id = po.vendor_id WHERE 1=1", 'po.created_at') as [$sid, $amt]) {
+    foreach (siteSumByPeriod($pdo, "po_items pi JOIN purchase_orders po ON po.id = pi.po_id JOIN partners v ON v.id = po.vendor_id",
+                    'pi', 'cost', 'po.created_at', 'po.id', $from, $to) as [$sid, $amt]) {
         if (isset($rows[$sid])) $rows[$sid]['po_cost'] = floatval($amt);
     }
     // Booking purchase amounts are not a cost any more: only co-vendor POs count (booking_cost stays 0)

@@ -80,7 +80,7 @@ $qs = fn($extra = []) => '?' . http_build_query(array_merge(['period' => $period
     <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:10px;margin-bottom:12px">
         <div>
             <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a">Site Profitability</h2>
-            <div style="font-size:.78rem;color:#64748b">Revenue = invoice base amount (approved invoices, no GST). Contribution = revenue minus co-vendor PO, printing, landlord rent and flex mounting cost. Margin = contribution ÷ cost (same as the booking page). Same rules as each site's P&amp;L.</div>
+            <div style="font-size:.78rem;color:#64748b">Revenue = invoice base amount (approved invoices, no GST); for a period, only the booking days inside it count (pro rata), same for co-vendor PO. Contribution = revenue minus co-vendor PO, printing, landlord rent and flex mounting cost. Margin = contribution ÷ cost (same as the booking page). Same rules as each site's P&amp;L.</div>
         </div>
         <a class="sp-btn ghost" href="<?php echo htmlspecialchars($qs(['export' => 'csv'])); ?>"><i class="fas fa-file-csv"></i> Export CSV</a>
     </div>

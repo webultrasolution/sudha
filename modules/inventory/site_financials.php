@@ -26,6 +26,17 @@ if (!$site) {
 
 $sqft = $site['width'] * $site['height'];
 
+// Site photos (primary first); old sites may only have sites.image_url
+$sitePhotos = [];
+$stPh = $pdo->prepare("SELECT filename FROM site_images WHERE site_id = ? AND filename IS NOT NULL AND filename <> '' ORDER BY is_primary DESC, id DESC");
+$stPh->execute([$id]);
+foreach ($stPh->fetchAll(PDO::FETCH_COLUMN) as $fn) {
+    if (is_file(__DIR__ . '/../../uploads/sites/' . basename($fn))) $sitePhotos[] = BASE_URL . 'uploads/sites/' . rawurlencode(basename($fn));
+}
+if (!$sitePhotos && !empty($site['image_url']) && !preg_match('#^(javascript|data):#i', $site['image_url'])) {
+    $sitePhotos[] = preg_match('#^https?://#i', $site['image_url']) ? $site['image_url'] : BASE_URL . ltrim($site['image_url'], '/');
+}
+
 /**
  * Keep only the days of each row's booking period (start_date..end_date) that fall inside the selected range, and
  * scale its money columns by those days (e.g. 45-day booking, 15 days in the range = 1/3 of the amount).
@@ -333,6 +344,45 @@ include_once __DIR__ . '/../../includes/header.php';
             </div>
         </div>
     </div>
+
+    <!-- Site photographs: click to see large -->
+    <?php if ($sitePhotos): ?>
+    <div style="background: #fff; border-radius: 8px; border: 1px solid #e2e8f0; padding: 0.75rem; margin-bottom: 1rem; display: flex; gap: 0.75rem; align-items: stretch;">
+        <img src="<?php echo htmlspecialchars($sitePhotos[0]); ?>" alt="Site photo" onclick="sfOpenPhoto(0)" style="height: 260px; max-width: 60%; object-fit: cover; border-radius: 6px; cursor: zoom-in; border: 1px solid #e2e8f0;">
+        <div style="display: flex; flex-direction: column; justify-content: space-between; flex: 1; min-width: 0;">
+            <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; align-content: flex-start;">
+                <?php foreach ($sitePhotos as $pi => $ph): if ($pi === 0) continue; ?>
+                    <img src="<?php echo htmlspecialchars($ph); ?>" alt="Site photo <?php echo $pi + 1; ?>" onclick="sfOpenPhoto(<?php echo $pi; ?>)" style="height: 80px; width: 110px; object-fit: cover; border-radius: 5px; cursor: zoom-in; border: 1px solid #e2e8f0;">
+                <?php endforeach; ?>
+            </div>
+            <div style="font-size: 0.72rem; color: #64748b;"><i class="fas fa-search-plus"></i> <?php echo count($sitePhotos); ?> photo<?php echo count($sitePhotos) > 1 ? 's' : ''; ?> · click a photo to see it large</div>
+        </div>
+    </div>
+    <div id="sfPhotoBox" onclick="if (event.target === this) sfClosePhoto()" style="display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.92); z-index: 10000; align-items: center; justify-content: center;">
+        <img id="sfPhotoImg" src="" alt="Site photo" style="max-width: 92vw; max-height: 88vh; border-radius: 6px; box-shadow: 0 10px 40px rgba(0,0,0,.5);">
+        <button type="button" onclick="sfClosePhoto()" title="Close" style="position: absolute; top: 16px; right: 22px; background: none; border: none; color: #fff; font-size: 2rem; cursor: pointer;">&times;</button>
+        <?php if (count($sitePhotos) > 1): ?>
+        <button type="button" onclick="sfStepPhoto(-1)" title="Previous" style="position: absolute; left: 18px; background: rgba(255,255,255,.15); border: none; color: #fff; font-size: 1.6rem; width: 46px; height: 46px; border-radius: 50%; cursor: pointer;">&#8249;</button>
+        <button type="button" onclick="sfStepPhoto(1)" title="Next" style="position: absolute; right: 18px; background: rgba(255,255,255,.15); border: none; color: #fff; font-size: 1.6rem; width: 46px; height: 46px; border-radius: 50%; cursor: pointer;">&#8250;</button>
+        <?php endif; ?>
+        <div id="sfPhotoCount" style="position: absolute; bottom: 16px; color: #e2e8f0; font-size: 0.8rem;"></div>
+    </div>
+    <script>
+    const SF_PHOTOS = <?php echo json_encode($sitePhotos, JSON_HEX_TAG | JSON_UNESCAPED_SLASHES); ?>;
+    let sfPhotoIdx = 0;
+    function sfShowPhoto() {
+        document.getElementById('sfPhotoImg').src = SF_PHOTOS[sfPhotoIdx];
+        document.getElementById('sfPhotoCount').textContent = SF_PHOTOS.length > 1 ? (sfPhotoIdx + 1) + ' / ' + SF_PHOTOS.length : '';
+    }
+    function sfOpenPhoto(i) { sfPhotoIdx = i; sfShowPhoto(); document.getElementById('sfPhotoBox').style.display = 'flex'; }
+    function sfClosePhoto() { document.getElementById('sfPhotoBox').style.display = 'none'; }
+    function sfStepPhoto(d) { sfPhotoIdx = (sfPhotoIdx + d + SF_PHOTOS.length) % SF_PHOTOS.length; sfShowPhoto(); }
+    document.addEventListener('keydown', e => {
+        if (document.getElementById('sfPhotoBox').style.display !== 'flex') return;
+        if (e.key === 'Escape') sfClosePhoto(); else if (e.key === 'ArrowRight') sfStepPhoto(1); else if (e.key === 'ArrowLeft') sfStepPhoto(-1);
+    });
+    </script>
+    <?php endif; ?>
 
     <!-- Income & Expense Overview Cards -->
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
