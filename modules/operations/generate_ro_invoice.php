@@ -350,8 +350,8 @@ $grand_total = $subtotal + $gst['total'];
         }
 
         @media print {
-            .btn-print {
-                display: none;
+            .btn-print, .invoice-actions-bar {
+                display: none !important;
             }
 
             body {
@@ -380,7 +380,17 @@ $grand_total = $subtotal + $gst['total'];
 
 <body>
 
-    <button class="btn-print" onclick="window.print()">PRINT INVOICE</button>
+    <?php
+    require_once __DIR__ . '/../../includes/csrf.php';
+    $canShareInvoice = !empty($invoiceData['id']) && ($invoiceData['approval_status'] ?? '') === 'approved';
+    ?>
+    <div class="invoice-actions-bar" style="position: fixed; bottom: 30px; right: 30px; display: flex; gap: 8px; z-index: 999;">
+        <?php if ($canShareInvoice): ?>
+            <button type="button" onclick="openInvoiceEmailModal()" style="background: #ea4335; color: #fff; border: none; padding: 10px 16px; cursor: pointer; border-radius: 4px; font-weight: bold; box-shadow: 0 2px 6px rgba(0,0,0,0.2);">Email</button>
+            <button type="button" onclick="openInvoiceWhatsAppModal()" style="background: #16a34a; color: #fff; border: none; padding: 10px 16px; cursor: pointer; border-radius: 4px; font-weight: bold; box-shadow: 0 2px 6px rgba(0,0,0,0.2);">WhatsApp</button>
+        <?php endif; ?>
+        <button class="btn-print" style="position: static;" onclick="window.print()">PRINT INVOICE</button>
+    </div>
 
     <div class="invoice-wrapper">
         <!-- Header with Letterhead or Manual Info -->
@@ -601,13 +611,18 @@ $grand_total = $subtotal + $gst['total'];
                     </div>
                     <div style="border-top: 1px dashed #ccc; padding-top: 4px; font-size: 8.5px; line-height: 1.2;">
                         <div style="font-weight: bold; margin-bottom: 2px;">Terms &amp; Conditions</div>
-                        <?php if (!empty($company_terms)): ?>
-                            <?php echo nl2br(htmlspecialchars($company_terms)); ?>
+                        <?php 
+                        $company_ms = (stripos($company_name, 'M/S') === 0 || stripos($company_name, 'M/s') === 0) ? $company_name : 'M/S ' . $company_name;
+                        if (!empty($company_terms)): ?>
+                            <?php echo nl2br(htmlspecialchars(str_ireplace('M/S Sudha Creative', $company_ms, $company_terms))); ?>
+                            <?php if (stripos($company_terms, '48(4)') === false): ?>
+                                <div>It is declared that <?php echo htmlspecialchars($company_ms); ?> is not required to issue E-Invoice in terms of rule 48(4) CGST rules, 2017.</div>
+                            <?php endif; ?>
                         <?php else: ?>
                             <div>E.&amp; O.E.</div>
                             <div>1. Interest @ 18% p.a. will be charged if the payment is not made within the stipulated time.</div>
                             <div>2. Subject to &lsquo;Malda&rsquo; Jurisdiction only.</div>
-                            <div>3. It is declared that M/S Sudha Creative is not required to issue E-Invoice in terms of rule 48(4) CGST rules, 2017.</div>
+                            <div>3. It is declared that <?php echo htmlspecialchars($company_ms); ?> is not required to issue E-Invoice in terms of rule 48(4) CGST rules, 2017.</div>
                         <?php endif; ?>
                     </div>
                 </div>
@@ -627,6 +642,22 @@ $grand_total = $subtotal + $gst['total'];
     <div style="max-width: 800px; margin: 10px auto; text-align: center; font-size: 9px; color: #888;">
         This is a computer generated invoice and does not require physical signature.
     </div>
+
+<?php if ($canShareInvoice): ?>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+const CSRF = <?php echo json_encode(CsrfToken::getToken()); ?>;
+window.INVOICE_SHARE_CONFIG = {
+    invoiceId: <?php echo intval($invoiceData['id']); ?>,
+    canShare: true,
+    csrf: CSRF,
+    apiUrl: <?php echo json_encode(BASE_URL . 'ajax/invoice_share.php'); ?>
+};
+</script>
+<script src="<?php echo BASE_URL; ?>assets/js/invoice_share.js?v=<?php echo @filemtime(__DIR__ . '/../../assets/js/invoice_share.js'); ?>"></script>
+<?php endif; ?>
 
 </body>
 

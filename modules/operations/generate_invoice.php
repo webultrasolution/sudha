@@ -293,8 +293,8 @@ td:last-child {
     z-index: 999;
 }
 @media print {
-    .btn-print {
-        display: none;
+    .btn-print, .invoice-actions-bar {
+        display: none !important;
     }
     body {
         padding: 0;
@@ -320,7 +320,17 @@ td:last-child {
 </head>
 <body>
 
-<button class="btn-print" onclick="window.print()">&#128438; <?php echo $isQuotation ? 'PRINT QUOTATION' : 'PRINT INVOICE'; ?></button>
+<?php
+require_once __DIR__ . '/../../includes/csrf.php';
+$canShareInvoice = !empty($invoiceData['id']) && ($invoiceData['approval_status'] ?? '') === 'approved';
+?>
+<div class="invoice-actions-bar" style="position: fixed; bottom: 30px; right: 30px; display: flex; gap: 8px; z-index: 999;">
+    <?php if ($canShareInvoice): ?>
+        <button type="button" onclick="openInvoiceEmailModal()" style="background: #ea4335; color: #fff; border: none; padding: 10px 16px; cursor: pointer; border-radius: 4px; font-weight: bold; box-shadow: 0 2px 6px rgba(0,0,0,0.2);">Email</button>
+        <button type="button" onclick="openInvoiceWhatsAppModal()" style="background: #16a34a; color: #fff; border: none; padding: 10px 16px; cursor: pointer; border-radius: 4px; font-weight: bold; box-shadow: 0 2px 6px rgba(0,0,0,0.2);">WhatsApp</button>
+    <?php endif; ?>
+    <button class="btn-print" style="position: static;" onclick="window.print()">&#128438; <?php echo $isQuotation ? 'PRINT QUOTATION' : 'PRINT INVOICE'; ?></button>
+</div>
 
 <div class="invoice-wrapper">
 
@@ -651,6 +661,22 @@ td:last-child {
 <div style="max-width:780px; margin:8px auto; text-align:center; font-size:9px; color:#999;">
     This is a computer generated <?php echo $isQuotation ? 'quotation' : 'invoice'; ?> and does not require a physical signature.
 </div>
+
+<?php if ($canShareInvoice): ?>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+const CSRF = <?php echo json_encode(CsrfToken::getToken()); ?>;
+window.INVOICE_SHARE_CONFIG = {
+    invoiceId: <?php echo intval($invoiceData['id']); ?>,
+    canShare: true,
+    csrf: CSRF,
+    apiUrl: <?php echo json_encode(BASE_URL . 'ajax/invoice_share.php'); ?>
+};
+</script>
+<script src="<?php echo BASE_URL; ?>assets/js/invoice_share.js?v=<?php echo @filemtime(__DIR__ . '/../../assets/js/invoice_share.js'); ?>"></script>
+<?php endif; ?>
 
 </body>
 </html>

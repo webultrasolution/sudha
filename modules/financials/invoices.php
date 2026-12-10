@@ -278,6 +278,7 @@ $clients = $pdo->query("SELECT id, name FROM partners WHERE type = 'client' ORDE
                             <?php elseif (!empty($i['is_quotation'])): ?>
                                 <span style="background: #f3e8ff; color: #7e22ce; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.6rem; font-weight: 800; margin-left: 0.25rem;">Quotation</span>
                             <?php endif; ?>
+                            <span class="inv-sent-badge" data-invoice-id="<?php echo intval($i['id']); ?>" style="display: none; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.6rem; font-weight: 800; margin-left: 0.25rem; cursor: help;">Sent</span>
                         </div>
                         <div style="font-size: 0.7rem; color: #94a3b8; font-weight: 600;"><?php echo date('d M Y', strtotime($i['created_at'] ?? date('Y-m-d'))); ?></div>
                         <?php if (!empty($i['entity_name'])): ?>
@@ -368,7 +369,12 @@ $clients = $pdo->query("SELECT id, name FROM partners WHERE type = 'client' ORDE
                                 <?php endif; ?>
                             <?php endif; ?>
                             <?php if ($i['approval_status'] !== 'rejected'): ?>
-                                <a href="../operations/<?php echo $i['type'] === 'ro' ? 'generate_ro_invoice.php' : 'generate_invoice.php'; ?>?booking_id=<?php echo $i['booking_id']; ?>" target="_blank" class="btn-icon btn-view" title="View & Print" style="margin: 0;"><i class="fas fa-file-invoice"></i></a>
+                                <?php $invPage = ($i['type'] ?? '') === 'ro' ? 'generate_ro_invoice.php' : 'generate_invoice.php'; ?>
+                                <a href="../operations/<?php echo $invPage; ?>?booking_id=<?php echo $i['booking_id']; ?>" target="_blank" class="btn-icon btn-view" title="View & Print" style="margin: 0;"><i class="fas fa-file-invoice"></i></a>
+                                <?php if ($i['approval_status'] === 'approved'): ?>
+                                    <a href="../operations/<?php echo $invPage; ?>?booking_id=<?php echo $i['booking_id']; ?>&share=email" target="_blank" class="btn-icon" title="Email Invoice (SMTP)" style="margin: 0; color: #ea4335; background: #fef2f2; border: 1px solid #fecaca;"><i class="fas fa-envelope"></i></a>
+                                    <a href="../operations/<?php echo $invPage; ?>?booking_id=<?php echo $i['booking_id']; ?>&share=whatsapp" target="_blank" class="btn-icon" title="Share via WhatsApp" style="margin: 0; color: #16a34a; background: #f0fdf4; border: 1px solid #bbf7d0;"><i class="fab fa-whatsapp"></i></a>
+                                <?php endif; ?>
                             <?php else: ?>
                                 <span class="btn-icon" title="Invoice Rejected (Cannot View/Print)" style="margin: 0; color: #cbd5e1; background: #f1f5f9; border-color: #e2e8f0; cursor: not-allowed; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px;"><i class="fas fa-ban"></i></span>
                             <?php endif; ?>
@@ -685,6 +691,27 @@ async function renderHtmlToPdfBlob(htmlContent, filename) {
 
     return pdf.output('blob');
 }
+</script>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const badges = Array.from(document.querySelectorAll('.inv-sent-badge[data-invoice-id]'));
+    if (!badges.length) return;
+    const ids = badges.map(b => b.getAttribute('data-invoice-id')).filter(Boolean);
+    if (!ids.length) return;
+    fetch('../../ajax/invoice_share.php?action=last_sent&ids=' + encodeURIComponent(ids.join(',')))
+        .then(r => r.json())
+        .then(res => {
+            if (!res || !res.success || !res.last_sent) return;
+            badges.forEach(b => {
+                const info = res.last_sent[b.getAttribute('data-invoice-id')];
+                if (!info) return;
+                b.style.display = 'inline-block';
+                b.title = `Sent via ${info.channel || ''} to ${info.recipient || ''} on ${info.sent_at || ''}`.trim();
+            });
+        })
+        .catch(() => {});
+});
 </script>
 
 <?php include_once __DIR__ . '/../../includes/footer.php'; ?>
