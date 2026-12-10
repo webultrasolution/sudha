@@ -26,6 +26,43 @@ if (!$site) {
 
 $sqft = $site['width'] * $site['height'];
 
+/**
+ * Keep only the days of each row's booking period (start_date..end_date) that fall inside the selected range, and
+ * scale its money columns by those days (e.g. 45-day booking, 15 days in the range = 1/3 of the amount).
+ * Rows without a period are kept when their $dateCol is inside the range. No range = rows unchanged.
+ * The full period and amount stay in full_start / full_end / full_<col>.
+ */
+function sfClipToRange(array $rows, $from, $to, array $moneyCols, $dateCol) {
+    if (!$from || !$to) return $rows;
+    $out = [];
+    foreach ($rows as $r) {
+        $s = (!empty($r['start_date']) && $r['start_date'] !== '0000-00-00') ? $r['start_date'] : null;
+        $e = (!empty($r['end_date']) && $r['end_date'] !== '0000-00-00') ? $r['end_date'] : null;
+        if (!$s || !$e || $e < $s) {
+            $d = substr((string)$r[$dateCol], 0, 10);
+            if ($d >= $from && $d <= $to) $out[] = $r;
+            continue;
+        }
+        $cs = max($s, $from); $ce = min($e, $to);
+        if ($cs > $ce) continue; // period entirely outside the range
+        $days = (strtotime($e) - strtotime($s)) / 86400 + 1;
+        $in = (strtotime($ce) - strtotime($cs)) / 86400 + 1;
+        $r['full_start'] = $s; $r['full_end'] = $e; $r['partial'] = $in < $days;
+        foreach ($moneyCols as $c) { $r['full_' . $c] = $r[$c]; $r[$c] = round((float)$r[$c] * $in / $days, 2); }
+        $r['start_date'] = $cs; $r['end_date'] = $ce;
+        $out[] = $r;
+    }
+    return $out;
+}
+
+// Quick ranges: this month, this financial year (Apr-Mar), last financial year
+$fyStartYear = (int)date('n') >= 4 ? (int)date('Y') : (int)date('Y') - 1;
+$sfPresets = [
+    'This Month' => [date('Y-m-01'), date('Y-m-t')],
+    'This FY'    => [$fyStartYear . '-04-01', ($fyStartYear + 1) . '-03-31'],
+    'Last FY'    => [($fyStartYear - 1) . '-04-01', $fyStartYear . '-03-31'],
+];
+
 $date_condition_b = "";
 $date_condition_po = "";
 $date_condition_vpr = "";
@@ -44,7 +81,6 @@ if ($from_date && $to_date) {
 
 // 1. Revenue: invoice base amount only — the site's lines on bookings with an approved tax invoice / quotation,
 //    dated by the invoice date (GST not included; bookings not yet invoiced are left out)
-$date_condition_inv = ($from_date && $to_date) ? " AND DATE(COALESCE(i.invoice_date, i.created_at)) BETWEEN ? AND ?" : "";
 $stmtRev = $pdo->prepare("
     SELECT b.id as booking_id, bi.amount, bi.purchase_amount, bi.start_date, bi.end_date, c.name as client_name,
            COALESCE(i.invoice_date, DATE(i.created_at)) as created_at, i.invoice_number
@@ -52,11 +88,11 @@ $stmtRev = $pdo->prepare("
     JOIN bookings b ON bi.booking_id = b.id
     JOIN partners c ON b.client_id = c.id
     JOIN invoices i ON i.booking_id = b.id AND i.type = 'tax' AND i.approval_status = 'approved'
-    WHERE bi.site_id = ? $date_condition_inv
-    ORDER BY COALESCE(i.invoice_date, i.created_at) DESC
+    WHERE bi.site_id = ?
+    ORDER BY bi.start_date DESC, COALESCE(i.invoice_date, i.created_at) DESC
 ");
-$stmtRev->execute($params_b);
-$invoices = $stmtRev->fetchAll();
+$stmtRev->execute([$id]);
+$invoices = sfClipToRange($stmtRev->fetchAll(), $from_date, $to_date, ['amount', 'purchase_amount'], 'created_at');
 
 $total_revenue = 0;
 $total_booking_costs = 0;
@@ -71,11 +107,11 @@ $stmtExp = $pdo->prepare("
     FROM po_items pi
     JOIN purchase_orders po ON pi.po_id = po.id
     JOIN partners v ON po.vendor_id = v.id
-    WHERE pi.site_id = ? $date_condition_po
-    ORDER BY po.created_at DESC
+    WHERE pi.site_id = ?
+    ORDER BY pi.start_date DESC, po.created_at DESC
 ");
-$stmtExp->execute($params_po);
-$pos = $stmtExp->fetchAll();
+$stmtExp->execute([$id]);
+$pos = sfClipToRange($stmtExp->fetchAll(), $from_date, $to_date, ['cost'], 'created_at');
 
 // Only POs count as expenses — booking purchase cost rows are excluded
 $total_expenses = 0;
@@ -244,6 +280,10 @@ include_once __DIR__ . '/../../includes/header.php';
                 <input type="date" name="to_date" value="<?php echo htmlspecialchars($to_date); ?>" style="border: none; background: transparent; padding: 0.25rem; font-size: 0.75rem; font-weight: 600; outline: none; color: #475569;">
             </div>
             <button type="submit" class="btn btn-primary" style="padding: 0.35rem 0.75rem; border-radius: 6px; font-weight: 700; font-size: 0.8rem;"><i class="fas fa-filter"></i> Apply</button>
+            <?php foreach ($sfPresets as $lbl => [$pf, $pt]): $on = ($from_date === $pf && $to_date === $pt); ?>
+                <a href="site_financials.php?id=<?php echo $id; ?>&from_date=<?php echo $pf; ?>&to_date=<?php echo $pt; ?>" style="font-size: 0.7rem; font-weight: 700; padding: 0.3rem 0.5rem; border-radius: 6px; text-decoration: none; border: 1px solid <?php echo $on ? '#0d9488' : '#cbd5e1'; ?>; background: <?php echo $on ? '#ccfbf1' : '#fff'; ?>; color: #0f766e;"><?php echo $lbl; ?></a>
+            <?php endforeach; ?>
+            <?php if ($from_date || $to_date): ?><a href="site_financials.php?id=<?php echo $id; ?>" style="font-size: 0.7rem; color: #64748b;">All time</a><?php endif; ?>
             <a href="site_financials.php?id=<?php echo $id; ?>&from_date=<?php echo urlencode($from_date); ?>&to_date=<?php echo urlencode($to_date); ?>&export=csv" class="btn" style="background: #10b981; color: white; border: none; padding: 0.35rem 0.75rem; border-radius: 6px; font-weight: 700; text-decoration: none; font-size: 0.8rem;"><i class="fas fa-file-csv"></i> Export CSV</a>
         </form>
     </div>
@@ -352,6 +392,7 @@ include_once __DIR__ . '/../../includes/header.php';
                                             $eD = (!empty($inv['end_date']) && $inv['end_date'] !== '0000-00-00') ? date('d/m/y', strtotime($inv['end_date'])) : 'N/A';
                                             echo "$sD - $eD";
                                         ?></div>
+                                        <?php if (!empty($inv['partial'])): ?><div style="font-size: 0.6rem; color: #94a3b8;">Part of <?php echo date('d/m/y', strtotime($inv['full_start'])) . ' - ' . date('d/m/y', strtotime($inv['full_end'])); ?> (₹<?php echo number_format($inv['full_amount'], 2); ?>)</div><?php endif; ?>
                                     </td>
                                     <td style="padding: 0.65rem 0.75rem; text-align: right; border-top-right-radius: 6px; border-bottom-right-radius: 6px; border: 1px solid #f1f5f9; border-left: none;">
                                         <div style="font-weight: 800; color: #10b981; font-size: 0.85rem;">₹<?php echo number_format($inv['amount'], 2); ?></div>
