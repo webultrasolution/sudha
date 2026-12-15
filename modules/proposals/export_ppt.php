@@ -564,6 +564,25 @@ $slides_data = $items->fetchAll();
                 }
             });
 
+            // Wait until every photo is decoded, otherwise the print preview takes the slide before the
+            // new picture is ready and shows an empty box
+            const pending = Array.from(lazyImages).filter(img => !(img.complete && img.naturalWidth > 0));
+            if (pending.length) {
+                Swal.fire({ title: 'Preparing PDF', html: 'Loading site photos...', allowOutsideClick: false, showConfirmButton: false, didOpen: () => Swal.showLoading() });
+            }
+            await Promise.race([
+                Promise.all(Array.from(lazyImages).map(img =>
+                    (img.decode ? img.decode() : Promise.resolve()).catch(() => new Promise(res => {
+                        if (img.complete) return res();
+                        img.addEventListener('load', res, { once: true });
+                        img.addEventListener('error', res, { once: true });
+                    }))
+                )),
+                new Promise(resolve => setTimeout(resolve, 20000))
+            ]);
+            if (pending.length) Swal.close();
+            await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 300)));
+
             // Trigger browser print dialog
             window.print();
         }
