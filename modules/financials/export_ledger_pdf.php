@@ -1218,7 +1218,7 @@ $isAdvance = ($outstanding < 0);
                     <th style="width: 130px;">Campaign / Brand</th>
                     <th style="width: 120px;">Period</th>
                     <th class="text-center" style="width: 70px;">Type</th>
-                    <th>Particulars / Remark</th>
+                    <th>Remark</th>
                     <th class="text-right" style="width: 80px;">Base Amt (₹)</th>
                     <th class="text-right" style="width: 70px;">Tax GST (₹)</th>
                     <th class="text-right" style="width: 90px;">Total Billed (₹)</th>
@@ -1341,7 +1341,7 @@ $isAdvance = ($outstanding < 0);
                     </td>
 
                     <td style="font-size: 9px; color: var(--slate-600);">
-                        <?php echo htmlspecialchars($row['remark'] ?? '—'); ?>
+                        <?php $rmk = ledgerRemarkOnly($row['remark'] ?? ''); echo $rmk !== '' ? htmlspecialchars($rmk) : '—'; ?>
                     </td>
 
                     <td class="text-right mono">
@@ -1543,15 +1543,32 @@ async function generatePagePdfBlob() {
         const actionBars = document.querySelectorAll('.action-bar, .no-print');
         actionBars.forEach(el => el.style.display = 'none');
 
-        const canvas = await html2canvas(targetElem, {
-            scale: 2,
-            useCORS: true,
-            logging: false,
-            backgroundColor: '#ffffff'
-        });
+        // Show the whole table (not only the part inside its scroll box) so no column is cut on the right
+        const scrollBoxes = Array.from(targetElem.querySelectorAll('.table-responsive'));
+        const oldBox = scrollBoxes.map(el => el.style.overflow);
+        scrollBoxes.forEach(el => el.style.overflow = 'visible');
+        const oldW = targetElem.style.width, oldMax = targetElem.style.maxWidth;
+        const ledgerTbl = targetElem.querySelector('.ledger-table');
+        const needW = Math.ceil(Math.max(targetElem.scrollWidth, ledgerTbl ? ledgerTbl.scrollWidth + 60 : 0));
+        if (needW > targetElem.clientWidth) { targetElem.style.maxWidth = 'none'; targetElem.style.width = needW + 'px'; }
+        const renderW = Math.ceil(targetElem.getBoundingClientRect().width);
 
-        // Restore toolbars
-        actionBars.forEach(el => el.style.display = '');
+        let canvas;
+        try {
+            canvas = await html2canvas(targetElem, {
+                scale: 2,
+                useCORS: true,
+                logging: false,
+                backgroundColor: '#ffffff',
+                width: renderW,
+                windowWidth: Math.max(window.innerWidth, renderW + 40)
+            });
+        } finally {
+            // Restore toolbars and layout
+            actionBars.forEach(el => el.style.display = '');
+            scrollBoxes.forEach((el, i) => el.style.overflow = oldBox[i]);
+            targetElem.style.width = oldW; targetElem.style.maxWidth = oldMax;
+        }
 
         const JsPdfConstructor = (window.jspdf && window.jspdf.jsPDF) ? window.jspdf.jsPDF : ((typeof jsPDF !== 'undefined') ? jsPDF : (window.jsPDF || null));
         if (!JsPdfConstructor) {
@@ -1559,15 +1576,16 @@ async function generatePagePdfBlob() {
             return null;
         }
 
+        const orient = renderW > 1150 ? 'landscape' : 'portrait';
         const pdf = new JsPdfConstructor({
-            orientation: 'portrait',
+            orientation: orient,
             unit: 'mm',
             format: 'a4',
             compress: true
         });
 
-        const pageWidth = 210;
-        const pageHeight = 297;
+        const pageWidth = orient === 'landscape' ? 297 : 210;
+        const pageHeight = orient === 'landscape' ? 210 : 297;
         const imgWidth = pageWidth;
         const imgHeight = (canvas.height * imgWidth) / canvas.width;
         const imgData = canvas.toDataURL('image/jpeg', 0.95);
@@ -1580,7 +1598,7 @@ async function generatePagePdfBlob() {
 
         while (heightLeft > 5) {
             position = heightLeft - imgHeight;
-            pdf.addPage('a4', 'portrait');
+            pdf.addPage('a4', orient);
             pdf.addImage(imgData, 'JPEG', 0, position, imgWidth, imgHeight, undefined, 'FAST');
             heightLeft -= pageHeight;
         }

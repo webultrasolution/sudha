@@ -417,7 +417,7 @@ try {
         "Campaign / Brand",
         "Period",
         "Type",
-        "Particulars / Remark",
+        "Remark",
         "Base Amt (₹)",
         "Tax GST (₹)",
         "Total Billed (₹)",
@@ -522,7 +522,7 @@ try {
             $campStr,
             $periodStr,
             $row['entry_type'],
-            $row['remark'] ?? '',
+            ledgerRemarkOnly($row['remark'] ?? ''),
             $baseVal,
             $taxVal,
             $totVal,
@@ -543,7 +543,7 @@ try {
             '<td style="border: 1px solid #cbd5e1;">' . htmlspecialchars($campStr) . '</td>' .
             '<td style="border: 1px solid #cbd5e1;">' . htmlspecialchars($periodStr) . '</td>' .
             '<td style="text-align: center; border: 1px solid #cbd5e1;">' . htmlspecialchars($row['entry_type']) . '</td>' .
-            '<td style="border: 1px solid #cbd5e1;">' . htmlspecialchars($row['remark'] ?? '') . '</td>' .
+            '<td style="border: 1px solid #cbd5e1;">' . htmlspecialchars(ledgerRemarkOnly($row['remark'] ?? '')) . '</td>' .
             '<td style="text-align: right; border: 1px solid #cbd5e1;">' . ($baseVal !== '—' ? number_format((float)$baseVal, 2) : '—') . '</td>' .
             '<td style="text-align: right; border: 1px solid #cbd5e1;">' . ($taxVal !== '—' ? number_format((float)$taxVal, 2) : '—') . '</td>' .
             '<td style="text-align: right; border: 1px solid #cbd5e1; font-weight: bold;">' . ($totVal !== '—' ? number_format((float)$totVal, 2) : '—') . '</td>' .

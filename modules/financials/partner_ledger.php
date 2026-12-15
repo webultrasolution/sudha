@@ -895,6 +895,15 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
                             </a>
                         <?php endif; ?>
 
+                        <?php if ($item['type'] === 'payment' && ($_SESSION['user_role'] ?? '') === 'admin'): ?>
+                            <button onclick="revertPayment(<?php echo (int)$item['id']; ?>)"
+                                style="background: #ffffff; color: #d97706; border: 1px solid #fde68a; width: 28px; height: 28px; border-radius: 6px; font-size: 0.8rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;"
+                                onmouseover="this.style.background='#fffbeb'"
+                                onmouseout="this.style.background='#ffffff'"
+                                title="Revert Payment (Admin)">
+                                <i class="fas fa-undo-alt"></i>
+                            </button>
+                        <?php endif; ?>
                         <?php if ($item['type'] === 'payment' && canDelete('financials')): ?>
                             <button onclick="deletePayment(<?php echo $item['id']; ?>)" 
                                 style="background: #ffffff; color: #dc2626; border: 1px solid #fecaca; width: 28px; height: 28px; border-radius: 6px; font-size: 0.8rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: all 0.2s;"
@@ -2032,7 +2041,7 @@ function openBulkReceiptModal() {
             }
 
             const payload = {
-                partner_id: partnerId,
+                partner_id: <?php echo (int)$partner_id; ?>,
                 payment_date: dateVal,
                 payment_mode: modeVal,
                 reference_no: refVal,
@@ -2134,6 +2143,44 @@ function deleteQuotation(id, ref) {
 
 function viewInvoice(ref) {
     window.open('view_invoice_redirect.php?ref=' + encodeURIComponent(ref) + '&from=' + encodeURIComponent(window.location.href), '_blank');
+}
+
+const LEDGER_IS_ADMIN = <?php echo (($_SESSION['user_role'] ?? '') === 'admin') ? 'true' : 'false'; ?>;
+
+// Admin only: undo a recorded payment; its ledger entry goes away and the bill's balance comes back (ajax/revert_payment.php)
+function revertPayment(id) {
+    Swal.fire({
+        title: 'Revert this payment?',
+        html: 'The payment entry will be removed from the ledger and the bill will show the amount as due again.<br><small style="color:#64748b">It moves to Admin &gt; Trash and can be restored.</small>',
+        icon: 'warning',
+        input: 'textarea',
+        inputPlaceholder: 'Reason for reverting (required)',
+        inputAttributes: { 'aria-label': 'Reason for reverting' },
+        inputValidator: v => (!v || v.trim().length < 3) ? 'Write the reason for reverting this payment' : undefined,
+        showCancelButton: true,
+        confirmButtonColor: '#d97706',
+        confirmButtonText: '<i class="fas fa-undo-alt"></i> Yes, revert it',
+        showLoaderOnConfirm: true,
+        preConfirm: async reason => {
+            try {
+                const r = await fetch('../../ajax/revert_payment.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({ id: id, reason: reason.trim() }).toString()
+                });
+                const res = await r.json();
+                if (!res.success) throw new Error(res.message || 'Could not revert the payment.');
+                return res;
+            } catch (e) {
+                Swal.showValidationMessage(e.message || 'Network error.');
+                return false;
+            }
+        }
+    }).then(result => {
+        if (result.isConfirmed && result.value) {
+            Swal.fire({ icon: 'success', title: 'Payment Reverted', text: result.value.message, confirmButtonColor: '#10b981' }).then(() => location.reload());
+        }
+    });
 }
 
 function deletePayment(id) {
@@ -2257,6 +2304,14 @@ function showInvoicePayments(ref) {
                             onmouseover="this.style.background='#dbeafe'; this.style.borderColor='#93c5fd'"
                             onmouseout="this.style.background='#eff6ff'; this.style.borderColor='#bfdbfe'">
                             <i class="fas fa-edit"></i> Edit
+                        </button>
+                    `;
+                }
+                if (LEDGER_IS_ADMIN) {
+                    actionButtons += `
+                        <button onclick="revertPayment(${p.id})" title="Revert this payment (Admin)"
+                            style="background: #fffbeb; color: #b45309; border: 1px solid #fde68a; padding: 0.3rem 0.6rem; border-radius: 6px; font-size: 0.7rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; margin-right: 4px;">
+                            <i class="fas fa-undo-alt"></i> Revert
                         </button>
                     `;
                 }
@@ -2487,6 +2542,7 @@ async function generateLedgerPdfBlob() {
             }
             .action-bar, .no-print, .btn, button { display: none !important; }
             table { width: 100% !important; border-collapse: collapse !important; }
+            .table-responsive { overflow: visible !important; }
             img { max-width: 100% !important; }
         `;
         iframeDoc.head.appendChild(styleElem);
@@ -2508,13 +2564,21 @@ async function generateLedgerPdfBlob() {
         await new Promise(resolve => setTimeout(resolve, 350));
 
         const targetElem = iframeDoc.querySelector('.page-container') || iframeDoc.body;
+        // A wide statement (many columns) must not be cut on the right: widen the page to the whole table
+        const ledgerTbl = iframeDoc.querySelector('.ledger-table');
+        const renderW = Math.ceil(Math.max(1050, targetElem.scrollWidth, ledgerTbl ? ledgerTbl.scrollWidth + 100 : 0));
+        if (renderW > 1050) {
+            iframe.style.width = renderW + 'px';
+            styleElem.innerHTML += `html, body { width: ${renderW}px !important; } .page-container { width: ${renderW}px !important; max-width: ${renderW}px !important; }`;
+            await new Promise(resolve => setTimeout(resolve, 300));
+        }
         const canvas = await html2canvas(targetElem, {
             scale: 2,
             useCORS: true,
             logging: false,
             backgroundColor: '#ffffff',
-            width: 1050,
-            windowWidth: 1050
+            width: renderW,
+            windowWidth: renderW
         });
 
         const JsPdfConstructor = (window.jspdf && window.jspdf.jsPDF) ? window.jspdf.jsPDF : ((typeof jsPDF !== 'undefined') ? jsPDF : (window.jsPDF || null));
@@ -2523,15 +2587,16 @@ async function generateLedgerPdfBlob() {
             return null;
         }
 
+        const orient = renderW > 1150 ? 'landscape' : 'portrait';
         const pdf = new JsPdfConstructor({
-            orientation: 'portrait',
+            orientation: orient,
             unit: 'mm',
             format: 'a4',
             compress: true
         });
 
-        const pageWidth = 210;
-        const pageHeight = 297;
+        const pageWidth = orient === 'landscape' ? 297 : 210;
+        const pageHeight = orient === 'landscape' ? 210 : 297;
         const imgWidth = pageWidth;
         const imgHeight = (canvas.height * imgWidth) / canvas.width;
         const imgData = canvas.toDataURL('image/jpeg', 0.95);
@@ -2544,7 +2609,7 @@ async function generateLedgerPdfBlob() {
 
         while (heightLeft > 5) {
             position = heightLeft - imgHeight;
-            pdf.addPage('a4', 'portrait');
+            pdf.addPage('a4', orient);
             pdf.addImage(imgData, 'JPEG', 0, position, imgWidth, imgHeight, undefined, 'FAST');
             heightLeft -= pageHeight;
         }

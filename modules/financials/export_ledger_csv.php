@@ -675,7 +675,7 @@ echo '<?mso-application progid="Excel.Sheet"?>' . "\n";
    <Column ss:Width="180"/> <!-- Campaign / Brand -->
    <Column ss:Width="150"/> <!-- Period -->
    <Column ss:Width="90"/> <!-- Type -->
-   <Column ss:Width="200"/> <!-- Particulars / Remark -->
+   <Column ss:Width="200"/> <!-- Remark -->
    <Column ss:Width="110"/>
    <Column ss:Width="90"/>
    <Column ss:Width="110"/>
@@ -714,7 +714,7 @@ echo '<?mso-application progid="Excel.Sheet"?>' . "\n";
     <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Campaign / Brand</Data></Cell>
     <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Period</Data></Cell>
     <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Type</Data></Cell>
-    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Particulars / Remark</Data></Cell>
+    <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Remark</Data></Cell>
     <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Base Amt (₹)</Data></Cell>
     <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Tax GST (₹)</Data></Cell>
     <Cell ss:StyleID="HeaderCol"><Data ss:Type="String">Total Billed (₹)</Data></Cell>
@@ -799,7 +799,7 @@ echo '<?mso-application progid="Excel.Sheet"?>' . "\n";
             : ''; 
     ?></Data></Cell>
     <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php echo htmlspecialchars($row['entry_type']); ?></Data></Cell>
-    <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php echo htmlspecialchars($row['remark'] ?? ''); ?></Data></Cell>
+    <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php echo htmlspecialchars(ledgerRemarkOnly($row['remark'] ?? '')); ?></Data></Cell>
     <Cell ss:StyleID="<?php echo $cellStyleRight; ?>"><?php if (!$isPayment) { ?><Data ss:Type="Number"><?php echo $row['base_amt']; ?></Data><?php } else { ?><Data ss:Type="String">—</Data><?php } ?></Cell>
     <Cell ss:StyleID="<?php echo $cellStyleRight; ?>"><?php if (!$isPayment && $row['tax_amt'] > 0) { ?><Data ss:Type="Number"><?php echo $row['tax_amt']; ?></Data><?php } else { ?><Data ss:Type="String">—</Data><?php } ?></Cell>
     <Cell ss:StyleID="<?php echo $isPayment ? 'CellPaymentRight' : 'CellInvoiceRightBold'; ?>"><?php if (!$isPayment) { ?><Data ss:Type="Number"><?php echo $row['total_amt']; ?></Data><?php } else { ?><Data ss:Type="String">—</Data><?php } ?></Cell>

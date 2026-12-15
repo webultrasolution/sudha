@@ -1384,4 +1384,20 @@ function vendorInvoiceSubtext($po, $linkBase = '') {
     return '<a href="' . htmlspecialchars($href) . '" target="_blank" title="Vendor tax invoice approved — open PO &amp; invoice"'
          . ' style="display:block; margin-top:3px; font-size:0.65rem; font-weight:700; color:#166534; text-decoration:none; white-space:nowrap;">' . $text . '</a>';
 }
+
+/**
+ * Statement "Remark" column: only what the user wrote. Drops the automatic "Against SCA/26-27/005" /
+ * "Against Inv SCA/26-27/005 (TDS 860)" text the system puts in payment notes, keeping the part in brackets.
+ */
+function ledgerRemarkOnly($notes) {
+    $t = trim((string)$notes);
+    if ($t === '') return '';
+    if (preg_match('/^Against\s+(?:Inv(?:oice)?\s+|PO\s+)?[A-Za-z0-9\/\-_.#]+\s*(.*)$/is', $t, $m)) {
+        $rest = trim($m[1]);
+        $rest = trim(preg_replace('/^[-:,|]\s*/', '', $rest));
+        if (preg_match('/^\((.*)\)$/s', $rest, $b)) $rest = trim($b[1]);
+        return $rest;
+    }
+    return $t;
+}
 ?>
