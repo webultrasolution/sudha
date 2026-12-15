@@ -232,6 +232,7 @@ function toggleCustomDates(val) {
     <input type="file" id="po-list-upload-input" style="display: none;" onchange="handlePOUpload(this)"
         accept=".pdf,.png,.jpg,.jpeg">
 
+    <div class="po-table-scroll" style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
     <table class="table">
         <thead>
             <tr>
@@ -315,13 +316,13 @@ function toggleCustomDates(val) {
                             <?php endif; ?>
                         <?php endif; ?>
                     </td>
-                    <td>
+                    <td style="min-width: 250px;">
                         <div style="display: flex; flex-direction: column; gap: 8px;">
                             <!-- Invoice Attachments Section -->
                             <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px;">
                                 <span
                                     style="font-size: 0.65rem; font-weight: 800; color: #94a3b8; text-transform:
-                                         uppercase; margin-right: 4px; width: 95px; text-align: right; display: inline-block;">Vendor
+                                         uppercase; margin-right: 4px; width: 78px; text-align: right; display: inline-block; flex-shrink: 0;">Vendor
                                     Invoice:</span>
                                 <?php
                                 if (!empty($p['attachments'])):
@@ -351,7 +352,7 @@ function toggleCustomDates(val) {
                                 endif;
                                 ?>
                                 <?php if (!empty($p['vendor_invoice_no'])): ?>
-                                    <span onclick="openVendorInvoiceModal(<?php echo $p['id']; ?>)" style="font-size: 0.75rem; font-weight: 700; color: #1e293b; background: #e2e8f0; padding: 0.15rem 0.45rem; border-radius: 4px; margin-left: 4px; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; transition: all 0.2s;" onmouseover="this.style.background='#cbd5e1';" onmouseout="this.style.background='#e2e8f0';" title="Click to Edit Vendor Invoice & Attachments">
+                                    <span onclick="openVendorInvoiceModal(<?php echo $p['id']; ?>)" style="font-size: 0.75rem; font-weight: 700; color: #1e293b; background: #e2e8f0; padding: 0.15rem 0.45rem; border-radius: 4px; margin-left: 4px; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; max-width: 165px; cursor: pointer; transition: all 0.2s;" onmouseover="this.style.background='#cbd5e1';" onmouseout="this.style.background='#e2e8f0';" title="Click to Edit Vendor Invoice & Attachments">
                                         <i class="fas fa-file-invoice" style="font-size: 0.7rem; color: #4f46e5;"></i> #<?php echo htmlspecialchars($p['vendor_invoice_no']); ?>
                                         <?php if (!empty($p['vendor_invoice_date']) && $p['vendor_invoice_date'] !== '0000-00-00'): ?>
                                             <span style="font-weight: 500; color: #64748b; font-size: 0.7rem;">(<?php echo date('d M Y', strtotime($p['vendor_invoice_date'])); ?>)</span>
@@ -372,7 +373,7 @@ function toggleCustomDates(val) {
                             <!-- Client Tax Invoice Section -->
                             <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px;">
                                 <span
-                                    style="font-size: 0.65rem; font-weight: 800; color: #94a3b8; text-transform: uppercase; margin-right: 4px; width: 95px; text-align: right; display: inline-block;">Tax
+                                    style="font-size: 0.65rem; font-weight: 800; color: #94a3b8; text-transform: uppercase; margin-right: 4px; width: 78px; text-align: right; display: inline-block; flex-shrink: 0;">Tax
                                     Invoice:</span>
                                 <?php if (!empty($p['client_tax_order'])):
                                     $ext = strtolower(pathinfo($p['client_tax_order'], PATHINFO_EXTENSION));
@@ -397,8 +398,9 @@ function toggleCustomDates(val) {
                                 <?php endif; ?>
                             </div>
                         </div>
+                    </td>
                     <td><?php echo htmlspecialchars($p['creator'] ?? '—'); ?></td>
-                    <td style="white-space: nowrap;">
+                    <td class="po-actions-cell" style="min-width: 150px; max-width: 190px;">
                         <?php 
                         $poStartDate = !empty($p['start_date']) && $p['start_date'] !== '0000-00-00' ? date('d M Y', strtotime($p['start_date'])) : '';
                         $poEndDate = !empty($p['end_date']) && $p['end_date'] !== '0000-00-00' ? date('d M Y', strtotime($p['end_date'])) : '';
@@ -454,6 +456,7 @@ function toggleCustomDates(val) {
             <?php endif; ?>
         </tbody>
     </table>
+    </div>
 </div>
 
 <style>
