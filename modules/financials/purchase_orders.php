@@ -4,39 +4,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     include_once __DIR__ . '/../../config/db.php';
     include_once __DIR__ . '/../../includes/functions.php';
     include_once __DIR__ . '/../../includes/trash_helper.php';
+    require_once __DIR__ . '/../../includes/po_workflow_functions.php';
     checkAuth();
-    requirePermission('financials', 'delete');
     header('Content-Type: application/json');
     $id = intval($_POST['id']);
+    // Admin only, refused once the vendor invoice is approved or the PO is paid; PO goes to Trash (restorable)
+    if (!poWfIsAdmin()) { http_response_code(403); echo json_encode(['success' => false, 'message' => 'Only admin can delete a purchase order.']); exit; }
     try {
-        $pdo->beginTransaction();
-
-        // Move po_items to trash
-        $itemStmt = $pdo->prepare("SELECT id FROM po_items WHERE po_id = ?");
-        $itemStmt->execute([$id]);
-        while ($item = $itemStmt->fetch(PDO::FETCH_ASSOC)) {
-            move_row_to_trash($pdo, 'po_items', 'id', $item['id'], $_SESSION['user_id'] ?? null, 'PO deleted - item moved to trash');
-        }
-
-        // Move po_attachments to trash
-        $attStmt = $pdo->prepare("SELECT id FROM po_attachments WHERE po_id = ?");
-        $attStmt->execute([$id]);
-        while ($att = $attStmt->fetch(PDO::FETCH_ASSOC)) {
-            move_row_to_trash($pdo, 'po_attachments', 'id', $att['id'], $_SESSION['user_id'] ?? null, 'PO deleted - attachment moved to trash');
-        }
-
-        // Move purchase order itself to trash
-        $trashId = move_row_to_trash($pdo, 'purchase_orders', 'id', $id, $_SESSION['user_id'] ?? null, 'Purchase order deleted via UI');
-        if (!$trashId) {
-            throw new Exception('Failed to move purchase order to trash');
-        }
-
-        logActivity('deleted PO', 'financials', $id, "Purchase Order #$id was deleted.");
-
-        $pdo->commit();
+        poWfDelete($pdo, $id);
         echo json_encode(['success' => true]);
     } catch (Exception $e) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
         echo json_encode(['success' => false, 'message' => $e->getMessage()]);
     }
     exit;
@@ -45,30 +22,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'resubmit') {
     include_once __DIR__ . '/../../config/db.php';
     include_once __DIR__ . '/../../includes/functions.php';
+    require_once __DIR__ . '/../../includes/po_workflow_functions.php';
     checkAuth();
-    requirePermission('financials', 'edit');
     header('Content-Type: application/json');
     $id = intval($_POST['id']);
+    // Resubmit without changes: same rules as correcting a rejected PO (po_workflow_functions.php)
     try {
-        $pdo->beginTransaction();
-
-        // 1. Update PO status back to pending_approval / draft status
-        $stmt = $pdo->prepare("UPDATE purchase_orders SET approval_status = 'pending_approval', status = 'draft', rejection_reason = NULL WHERE id = ?");
-        $stmt->execute([$id]);
-
-        // 2. Clear old request and insert a new approval request in queue
-        $pdo->prepare("DELETE FROM approval_requests WHERE entity_type = 'purchase_order' AND entity_id = ?")->execute([$id]);
-        
-        $poRef = $pdo->query("SELECT po_number FROM purchase_orders WHERE id = $id")->fetchColumn();
-        $stmtAR = $pdo->prepare("INSERT INTO approval_requests (entity_type, entity_id, entity_ref, requested_by, status) VALUES ('purchase_order', ?, ?, ?, 'pending')");
-        $stmtAR->execute([$id, $poRef, $_SESSION['user_id'] ?? 0]);
-
-        logActivity('resubmitted PO for approval', 'financials', $id, "Purchase Order #$poRef resubmitted.");
-
-        $pdo->commit();
+        poWfRectify($pdo, $id, [], null, (string)($_POST['note'] ?? ''));
         echo json_encode(['success' => true]);
     } catch (Exception $e) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
         echo json_encode(['success' => false, 'message' => $e->getMessage()]);
     }
     exit;
@@ -290,7 +252,10 @@ function toggleCustomDates(val) {
             <?php foreach ($pos as $p): ?>
                 <tr>
                     <td>
-                        <strong><?php echo $p['po_number']; ?></strong>
+                        <strong><?php echo htmlspecialchars($p['po_number'] ?? ''); ?></strong>
+                        <?php if (!empty($p['revision_count']) && (int)$p['revision_count'] > 0): ?>
+                            <span style="display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 999px; font-size: 0.65rem; font-weight: 700; background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1;">Rev <?php echo (int)$p['revision_count']; ?></span>
+                        <?php endif; ?>
                         <?php if (!empty($p['entity_name'])): ?>
                             <div style="font-size: 0.7rem; color: #0d9488; font-weight: 800; margin-top: 3px;">
                                 <i class="fas fa-building" style="font-size: 0.65rem;"></i> <?php echo htmlspecialchars($p['entity_name']); ?>
@@ -461,8 +426,21 @@ function toggleCustomDates(val) {
                             <span class="btn-icon" title="Locked (Awaiting Approval)"
                                 style="color: #cbd5e1; cursor: not-allowed;"><i class="fas fa-lock"></i></span>
                         <?php endif; ?>
-                        <?php if (canDelete('financials')): ?>
-                            <button class="btn-icon" onclick="deletePO(<?php echo $p['id']; ?>)" title="Delete PO"
+                        <?php
+                        $canRectifyBtn = ($p['approval_status'] ?? '') === 'rejected' && (
+                            ($_SESSION['user_role'] ?? '') === 'admin'
+                            || canEdit('financials')
+                            || (int)($_SESSION['user_id'] ?? 0) === (int)($p['created_by'] ?? 0)
+                        );
+                        if ($canRectifyBtn): ?>
+                            <button type="button" class="btn-icon" onclick="openRectifyPOModal(<?php echo (int)$p['id']; ?>)" title="Correct &amp; Resubmit" style="color: #d97706; background: #fffbeb;"><i class="fas fa-redo"></i></button>
+                        <?php endif; ?>
+                        <?php
+                        $canAdminDelete = ($_SESSION['user_role'] ?? '') === 'admin'
+                            && ($p['vendor_invoice_approval_status'] ?? '') !== 'approved'
+                            && strtolower((string)($p['status'] ?? '')) !== 'paid';
+                        if ($canAdminDelete): ?>
+                            <button type="button" class="btn-icon" onclick="deletePO(<?php echo (int)$p['id']; ?>)" title="Delete PO (Moves to Trash)"
                                 style="color: #ef4444;"><i class="fas fa-trash"></i></button>
                         <?php endif; ?>
                     </td>
@@ -654,10 +632,13 @@ function toggleCustomDates(val) {
             });
     }
 
+    const poEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const poInr = v => '₹' + Number(v || 0).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+
     function deletePO(id) {
         Swal.fire({
             title: 'Delete Purchase Order?',
-            text: "This will permanently remove the PO and all its items.",
+            text: "Are you sure you want to delete this PO? It moves to Trash and can be restored.",
             icon: 'warning',
             showCancelButton: true,
             confirmButtonColor: '#ef4444',
@@ -665,53 +646,188 @@ function toggleCustomDates(val) {
             confirmButtonText: 'Yes, delete it'
         }).then((result) => {
             if (result.isConfirmed) {
-                fetch('purchase_orders.php', {
+                fetch('../../ajax/po_workflow.php', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: `action=delete&id=${id}`
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'delete', id: id })
                 }).then(r => r.json()).then(res => {
                     if (res.success) {
-                        Swal.fire('Deleted!', 'Purchase Order has been deleted.', 'success').then(() => location.reload());
+                        Swal.fire('Deleted!', res.message || 'PO moved to Trash.', 'success').then(() => location.reload());
                     } else {
-                        Swal.fire('Error', res.message, 'error');
+                        Swal.fire('Error', res.message || 'Delete failed.', 'error');
                     }
+                }).catch(() => {
+                    Swal.fire('Error', 'Network error. Please try again.', 'error');
                 });
             }
         });
     }
 
     function resubmitPO(id) {
-        Swal.fire({
-            title: 'Resubmit Purchase Order?',
-            text: "This will clear the rejection status and submit the PO again for approval.",
-            icon: 'question',
+        openRectifyPOModal(id);
+    }
+
+    async function openRectifyPOModal(id) {
+        Swal.fire({ title: 'Loading PO...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        let data;
+        try {
+            const res = await fetch(`../../ajax/po_workflow.php?action=get&id=${encodeURIComponent(id)}`);
+            data = await res.json();
+            if (!data.success) throw new Error(data.message || 'Failed to load PO details.');
+        } catch (e) {
+            Swal.fire('Error', e.message || 'Could not load PO.', 'error');
+            return;
+        }
+
+        const po = data.po || {};
+        const items = Array.isArray(data.items) ? data.items : [];
+        const gstMode = Number(po.igst_amount || 0) > 0 ? 'igst' : (Number(po.cgst_amount || 0) > 0 ? 'cgst_sgst' : 'none');
+
+        const calcDays = (s, e) => {
+            if (!s || !e) return '-';
+            const d1 = new Date(s + 'T00:00:00'), d2 = new Date(e + 'T00:00:00');
+            if (isNaN(d1) || isNaN(d2)) return '-';
+            const diff = Math.round((d2 - d1) / 86400000) + 1;
+            return diff > 0 ? diff : 0;
+        };
+
+        const rowsHtml = items.map(it => {
+            const label = [it.site_code, it.site_name].filter(Boolean).join(' — ') || it.description || ('Line #' + it.id);
+            const days = calcDays(it.start_date, it.end_date);
+            return `<tr data-item-id="${poEsc(it.id)}">
+                <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:0.78rem;min-width:170px;">
+                    <strong>${poEsc(label)}</strong>
+                    ${it.description && (it.site_code || it.site_name) ? `<div style="color:#64748b;font-size:0.72rem">${poEsc(it.description)}</div>` : ''}
+                </td>
+                <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;"><input type="date" class="rf-start" value="${poEsc((it.start_date || '').slice(0, 10))}" style="padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:0.78rem;"></td>
+                <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;"><input type="date" class="rf-end" value="${poEsc((it.end_date || '').slice(0, 10))}" style="padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:0.78rem;"></td>
+                <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:center;font-weight:700;font-size:0.78rem;" class="rf-days">${poEsc(days)}</td>
+                <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;"><input type="number" step="0.01" min="0" class="rf-cost" value="${poEsc(it.cost ?? 0)}" style="width:110px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:0.78rem;text-align:right;"></td>
+            </tr>`;
+        }).join('');
+
+        const reasonBox = po.rejection_reason
+            ? `<div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:8px 10px;border-radius:8px;font-size:0.8rem;margin-bottom:10px;">
+                <strong>Admin:</strong> ${poEsc(po.rejection_reason)}
+               </div>` : '';
+
+        const blockBox = !data.can_rectify
+            ? `<div style="background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:10px;border-radius:8px;font-size:0.82rem;margin-bottom:10px;">
+                <i class="fas fa-exclamation-triangle"></i> ${poEsc(data.rectify_block || 'This PO cannot be rectified.')}
+               </div>` : '';
+
+        const html = `<div style="text-align:left;font-size:0.83rem;color:#1e293b;">
+            <div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;background:#f8fafc;border:1px solid #e2e8f0;padding:8px 10px;border-radius:8px;margin-bottom:10px;">
+                <span><strong>PO:</strong> ${poEsc(po.po_number)}</span>
+                <span><strong>Vendor:</strong> ${poEsc(po.vendor_name || '-')}</span>
+                ${Number(po.revision_count || 0) > 0 ? `<span style="background:#e2e8f0;padding:1px 7px;border-radius:999px;font-size:0.72rem;font-weight:700;">Rev ${Number(po.revision_count)}</span>` : ''}
+            </div>
+            ${reasonBox}
+            ${blockBox}
+            <div style="overflow-x:auto;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:10px;">
+                <table style="width:100%;border-collapse:collapse;min-width:560px;" id="rfTable">
+                    <thead style="background:#f8fafc;">
+                        <tr>
+                            <th style="padding:6px 8px;text-align:left;font-size:0.7rem;color:#64748b;text-transform:uppercase;">Site</th>
+                            <th style="padding:6px 8px;text-align:left;font-size:0.7rem;color:#64748b;text-transform:uppercase;">Start Date</th>
+                            <th style="padding:6px 8px;text-align:left;font-size:0.7rem;color:#64748b;text-transform:uppercase;">End Date</th>
+                            <th style="padding:6px 8px;text-align:center;font-size:0.7rem;color:#64748b;text-transform:uppercase;">Days</th>
+                            <th style="padding:6px 8px;text-align:right;font-size:0.7rem;color:#64748b;text-transform:uppercase;">Amount (₹)</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rowsHtml}</tbody>
+                </table>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:16px;justify-content:flex-end;background:#f0fdfa;border:1px solid #99f6e4;padding:8px 12px;border-radius:8px;margin-bottom:10px;font-size:0.8rem;" id="rfTotals">
+                <span>Base: <strong id="rfBase">₹0.00</strong></span>
+                <span id="rfGstWrap">GST: <strong id="rfGst">₹0.00</strong></span>
+                <span>Total: <strong id="rfTotal" style="color:#0f766e;">₹0.00</strong></span>
+            </div>
+            <div style="margin-bottom:8px;">
+                <label style="display:block;font-size:0.72rem;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:3px;">Remarks</label>
+                <textarea id="rfRemarks" rows="2" ${data.can_rectify ? '' : 'disabled'} style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:0.8rem;box-sizing:border-box;">${poEsc(po.remarks || '')}</textarea>
+            </div>
+            ${data.can_rectify ? `<div>
+                <label style="display:block;font-size:0.72rem;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:3px;">Note for admin (optional)</label>
+                <input type="text" id="rfNote" maxlength="255" placeholder="What was corrected?" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:0.8rem;box-sizing:border-box;">
+            </div>` : ''}
+        </div>`;
+
+        const updatePreview = () => {
+            let base = 0;
+            document.querySelectorAll('#rfTable tbody tr').forEach(tr => {
+                const s = tr.querySelector('.rf-start').value;
+                const e = tr.querySelector('.rf-end').value;
+                tr.querySelector('.rf-days').textContent = calcDays(s, e);
+                base += parseFloat(tr.querySelector('.rf-cost').value || '0') || 0;
+            });
+            let gst = 0;
+            let gstLabel = 'GST (0%):';
+            if (gstMode === 'igst') { gst = base * 0.18; gstLabel = 'IGST (18%):'; }
+            else if (gstMode === 'cgst_sgst') { gst = base * 0.18; gstLabel = 'CGST 9% + SGST 9%:'; }
+            document.getElementById('rfBase').textContent = poInr(base);
+            document.getElementById('rfGstWrap').innerHTML = `${gstLabel} <strong id="rfGst">${poInr(gst)}</strong>`;
+            document.getElementById('rfTotal').textContent = poInr(base + gst);
+        };
+
+        const result = await Swal.fire({
+            title: `Correct & Resubmit — ${poEsc(po.po_number || '')}`,
+            html,
+            width: 780,
+            showConfirmButton: !!data.can_rectify,
+            confirmButtonText: '<i class="fas fa-redo"></i> Resubmit for approval',
+            confirmButtonColor: '#0f766e',
             showCancelButton: true,
-            confirmButtonColor: '#10b981',
-            cancelButtonColor: '#475569',
-            confirmButtonText: 'Yes, submit it'
-        }).then((result) => {
-            if (result.isConfirmed) {
-                Swal.fire({
-                    title: 'Submitting...',
-                    allowOutsideClick: false,
-                    didOpen: () => { Swal.showLoading(); }
+            cancelButtonText: data.can_rectify ? 'Cancel' : 'Close',
+            showLoaderOnConfirm: true,
+            didOpen: () => {
+                updatePreview();
+                document.querySelectorAll('#rfTable input').forEach(inp => {
+                    if (!data.can_rectify) inp.disabled = true;
+                    inp.addEventListener('input', updatePreview);
                 });
-                fetch('purchase_orders.php', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: `action=resubmit&id=${id}`
-                }).then(r => r.json()).then(res => {
-                    if (res.success) {
-                        Swal.fire('Submitted!', 'Purchase Order has been resubmitted for approval.', 'success').then(() => location.reload());
-                    } else {
-                        Swal.fire('Error', res.message, 'error');
-                    }
-                }).catch(err => {
-                    console.error(err);
-                    Swal.fire('Error', 'Something went wrong.', 'error');
+            },
+            preConfirm: async () => {
+                const payloadItems = [];
+                let invalidMsg = '';
+                document.querySelectorAll('#rfTable tbody tr').forEach(tr => {
+                    const itemId = Number(tr.getAttribute('data-item-id'));
+                    const startDate = tr.querySelector('.rf-start').value;
+                    const endDate = tr.querySelector('.rf-end').value;
+                    const cost = parseFloat(tr.querySelector('.rf-cost').value);
+                    if (!startDate || !endDate) invalidMsg = 'Start and end dates are required for every line.';
+                    else if (endDate < startDate) invalidMsg = 'End date cannot be before start date.';
+                    else if (isNaN(cost) || cost < 0) invalidMsg = 'Amount must be 0 or more.';
+                    payloadItems.push({ id: itemId, start_date: startDate, end_date: endDate, cost: cost });
                 });
+                if (invalidMsg) { Swal.showValidationMessage(invalidMsg); return false; }
+
+                try {
+                    const res = await fetch('../../ajax/po_workflow.php', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            action: 'rectify',
+                            id: id,
+                            items: payloadItems,
+                            remarks: document.getElementById('rfRemarks').value,
+                            note: document.getElementById('rfNote').value.trim()
+                        })
+                    });
+                    const out = await res.json();
+                    if (!out.success) throw new Error(out.message || 'Resubmit failed.');
+                    return out;
+                } catch (err) {
+                    Swal.showValidationMessage(err.message || 'Resubmit failed.');
+                    return false;
+                }
             }
         });
+
+        if (result.isConfirmed && result.value) {
+            Swal.fire({ icon: 'success', title: 'Resubmitted!', text: result.value.message || 'Sent for approval.', timer: 2000, showConfirmButton: false })
+                .then(() => location.reload());
+        }
     }
 
     // Helper function to render official Purchase Order to PDF Blob

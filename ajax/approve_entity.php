@@ -60,12 +60,16 @@ try {
             break;
 
         case 'purchase_order':
-            // When approved: set PO status to 'approved'
-            // When rejected: set PO status to 'cancelled'
-            $newStatus = ($action === 'approve') ? 'approved' : 'cancelled';
-            $stmt = $pdo->prepare("UPDATE purchase_orders SET approval_status = ?, status = ?, approved_by = ?, approved_at = NOW(), rejection_reason = ? WHERE id = ?");
-            $stmt->execute([$newApprovalStatus, $newStatus, $adminId, $reason ?: null, $entityId]);
-            $ref = $pdo->query("SELECT po_number FROM purchase_orders WHERE id = $entityId")->fetchColumn();
+            // Approved: status 'approved'. Rejected: reason required, status stays 'draft' so the maker can
+            // correct and resubmit it (includes/po_workflow_functions.php)
+            if ($action === 'approve') {
+                $stmt = $pdo->prepare("UPDATE purchase_orders SET approval_status = 'approved', status = 'approved', approved_by = ?, approved_at = NOW(), rejection_reason = NULL WHERE id = ?");
+                $stmt->execute([$adminId, $entityId]);
+                $ref = $pdo->query("SELECT po_number FROM purchase_orders WHERE id = $entityId")->fetchColumn();
+            } else {
+                require_once __DIR__ . '/../includes/po_workflow_functions.php';
+                $ref = poWfReject($pdo, $entityId, $reason, (int)$adminId);
+            }
             break;
 
         case 'vendor_invoice':

@@ -383,6 +383,11 @@ $pendingFlexMounting = count($flexEntries) + count($flexPayments);
                 <tr id="row-purchase_order-<?php echo $po['id']; ?>">
                     <td style="font-weight: 700; color: var(--primary);">
                         <a href="../financials/po_view.php?id=<?php echo $po['id']; ?>" style="text-decoration: none; color: var(--primary);"><?php echo htmlspecialchars($po['po_number']); ?></a>
+                        <?php if (!empty($po['revision_count']) && (int)$po['revision_count'] > 0): ?>
+                            <div style="margin-top: 3px;">
+                                <span style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; padding: 1px 6px; border-radius: 999px; font-size: 0.65rem; font-weight: 700;">Resubmitted · Rev <?php echo (int)$po['revision_count']; ?></span>
+                            </div>
+                        <?php endif; ?>
                     </td>
                     <td>
                         <?php
@@ -1095,11 +1100,17 @@ function approveEntity(entityType, entityId) {
 }
 
 function rejectEntity(entityType, entityId) {
+    const isPO = entityType === 'purchase_order';
     Swal.fire({
         title: 'Reject this ' + entityType.replace('_', ' ') + '?',
         input: 'textarea',
-        inputPlaceholder: 'Rejection reason (optional)...',
+        inputPlaceholder: isPO ? 'Reason for rejection (required)' : 'Rejection reason (optional)...',
         inputAttributes: { 'aria-label': 'Rejection reason' },
+        inputValidator: isPO ? (value) => {
+            if (!value || !value.trim()) {
+                return 'Write the reason, so the PO can be corrected';
+            }
+        } : undefined,
         icon: 'warning',
         showCancelButton: true,
         confirmButtonColor: '#dc2626',
@@ -1108,7 +1119,7 @@ function rejectEntity(entityType, entityId) {
         cancelButtonText: 'Cancel'
     }).then((result) => {
         if (result.isConfirmed) {
-            sendApproval(entityType, entityId, 'reject', result.value || '');
+            sendApproval(entityType, entityId, 'reject', (result.value || '').trim());
         }
     });
 }
