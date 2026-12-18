@@ -147,8 +147,11 @@ if (!empty($_GET['search'])) {
     $paramsNoType[] = $searchParam;
     $paramsNoType[] = $searchParam;
 }
-if (!empty($_GET['availability']) && $_GET['availability'] === 'available') {
-    $whereNoType .= " AND s.status = 'available'";
+// Same rule as the Status column: occupied = a rental is running today
+if (($_GET['availability'] ?? '') === 'available') {
+    $whereNoType .= " AND s.status = 'available' AND NOT " . SITE_HAS_RENTAL_TODAY;
+} elseif (($_GET['availability'] ?? '') === 'occupied') {
+    $whereNoType .= " AND " . SITE_HAS_RENTAL_TODAY;
 }
 if (!empty($_GET['owner']) && $_GET['owner'] !== 'all') {
     $whereNoType .= " AND s.owner_type = ?";
@@ -325,6 +328,9 @@ $tabUrl = function ($mediaVal) {
                     <label
                         style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer; color: #0f172a;"><input
                             type="radio" name="availability" value="available" <?php echo ($_GET['availability'] ?? '') === 'available' ? 'checked' : ''; ?> onchange="doSearch()"> Available</label>
+                    <label
+                        style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer; color: #0f172a;"><input
+                            type="radio" name="availability" value="occupied" <?php echo ($_GET['availability'] ?? '') === 'occupied' ? 'checked' : ''; ?> onchange="doSearch()"> Occupied</label>
                     <label
                         style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer; color: #0f172a;"><input
                             type="radio" name="availability" value="all" <?php echo empty($_GET['availability']) || $_GET['availability'] === 'all' ? 'checked' : ''; ?> onchange="doSearch()"> All</label>

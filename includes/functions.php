@@ -1499,6 +1499,10 @@ const RENTAL_LINE_WHERE = "b.status <> 'cancelled' AND COALESCE(b.approval_statu
          OR (COALESCE(bi.client_print_rate, 0) = 0 AND COALESCE(bi.client_mount_rate, 0) = 0))";
 const SITE_OCCUPIED_TODAY = RENTAL_LINE_WHERE . " AND CURDATE() BETWEEN " . RENTAL_START . " AND " . RENTAL_END;
 
+/** SQL condition for a query on sites `s`: a rental is running on the site today. */
+const SITE_HAS_RENTAL_TODAY = "EXISTS (SELECT 1 FROM booking_items bi JOIN bookings b ON bi.booking_id = b.id JOIN partners c ON b.client_id = c.id
+    WHERE bi.site_id = s.id AND " . SITE_OCCUPIED_TODAY . ")";
+
 /** Subselects current_campaign, current_client, current_end_date for a query on sites `s`: the rental running today (the longest one). */
 function siteCurrentRentalSelect() {
     $sub = fn($col) => "(SELECT $col FROM booking_items bi JOIN bookings b ON bi.booking_id = b.id JOIN partners c ON b.client_id = c.id
