@@ -156,7 +156,8 @@ $sitesQuery = "
         COALESCE(
             (SELECT filename FROM site_images WHERE site_id = s.id AND is_primary = 1 LIMIT 1),
             (SELECT filename FROM site_images WHERE site_id = s.id LIMIT 1)
-        ) as thumbnail 
+        ) as thumbnail,
+        " . siteCurrentRentalSelect() . "
     FROM sites s 
     LEFT JOIN partners p ON s.vendor_id = p.id
     ORDER BY s.site_code ASC";
@@ -311,6 +312,7 @@ $printingRates = $pdo->query("SELECT * FROM vendor_printing_rates")->fetchAll(PD
                     <label style="font-size: 0.6rem; font-weight: 900; color: var(--secondary); margin-bottom: 0.4rem; display: block; text-transform: uppercase;">Availability</label>
                     <div class="radio-group" style="gap: 1rem;">
                         <label style="font-size: 0.75rem;"><input type="radio" name="availability" value="available" checked onchange="filterSites()"> Available</label>
+                        <label style="font-size: 0.75rem;"><input type="radio" name="availability" value="occupied" onchange="filterSites()"> Occupied</label>
                         <label style="font-size: 0.75rem;"><input type="radio" name="availability" value="all" onchange="filterSites()"> All</label>
                     </div>
                 </div>
@@ -411,6 +413,7 @@ $printingRates = $pdo->query("SELECT * FROM vendor_printing_rates")->fetchAll(PD
                         <th style="padding: 0.8rem 1rem;">CITY / CODE</th>
                         <th style="padding: 0.8rem 1rem;">ASSET DETAILS</th>
                         <th style="padding: 0.8rem 1rem;">SIZE</th>
+                        <th style="padding: 0.8rem 1rem;">STATUS</th>
                         <th style="padding: 0.8rem 1rem;">OFFER RATE</th>
                         <th style="padding: 0.8rem 1rem; text-align: right;">TOTAL</th>
                     </tr>
@@ -418,6 +421,8 @@ $printingRates = $pdo->query("SELECT * FROM vendor_printing_rates")->fetchAll(PD
                 <tbody id="asset-body">
                     <?php $sno = 1; foreach ($sites as $s): 
                         $sqft = $s['width'] * $s['height'];
+                        // Occupied = a rental is running today (same rule as the site list)
+                        $siteStatus = $s['current_campaign'] !== null ? 'occupied' : $s['status'];
                     ?>
                     <tr class="site-row" 
                         id="row-<?php echo $s['id']; ?>"
@@ -430,7 +435,7 @@ $printingRates = $pdo->query("SELECT * FROM vendor_printing_rates")->fetchAll(PD
                         data-state="<?php echo $s['state']; ?>"
                         data-type="<?php echo $s['type']; ?>"
                         data-illumination="<?php echo $s['light_type']; ?>"
-                        data-status="<?php echo $s['status']; ?>"
+                        data-status="<?php echo $siteStatus; ?>"
                         data-rate="<?php echo $s['card_rate']; ?>" 
                         data-prate="<?php echo $s['purchase_rate']; ?>" 
                         data-owner="<?php echo $s['owner_type']; ?>"
@@ -494,7 +499,15 @@ $printingRates = $pdo->query("SELECT * FROM vendor_printing_rates")->fetchAll(PD
                             <div style="font-size: 0.65rem; color: #94a3b8; font-weight: 700;"><?php echo number_format($sqft); ?> SQFT</div>
                         </td>
 
-                        
+                        <td style="padding: 0.6rem 1rem;">
+                            <?php if ($siteStatus === 'occupied'): ?>
+                                <span style="background: #ffedd5; color: #c2410c; padding: 0.2rem 0.6rem; border-radius: 50px; font-size: 0.7rem; font-weight: 800;">Occupied</span>
+                                <div style="font-size: 0.7rem; color: #c2410c; font-weight: 800; margin-top: 5px; white-space: nowrap;">Till <?php echo date('d M Y', strtotime($s['current_end_date'])); ?></div>
+                                <div style="font-size: 0.65rem; color: #64748b; font-weight: 600; max-width: 170px; line-height: 1.25;"><?php echo htmlspecialchars(html_entity_decode($s['current_client'], ENT_QUOTES, 'UTF-8')); ?></div>
+                            <?php else: ?>
+                                <span style="background: <?php echo $siteStatus === 'available' ? '#dcfce7; color: #166534' : '#f1f5f9; color: #475569'; ?>; padding: 0.2rem 0.6rem; border-radius: 50px; font-size: 0.7rem; font-weight: 800;"><?php echo ucfirst($siteStatus); ?></span>
+                            <?php endif; ?>
+                        </td>
 
                         <td style="padding: 0.6rem 1rem;">
                             <div style="font-size: 0.5rem; color: var(--primary); font-weight: 900; text-transform: uppercase; margin-bottom: 2px;">Offer Rate</div>
@@ -1407,7 +1420,7 @@ function filterSites() {
         let show = true;
         
         // Availability Filter
-        if (availability === 'available' && row.dataset.status !== 'available') show = false;
+        if (availability !== 'all' && row.dataset.status !== availability) show = false;
         
         // Mandatory Filters & Radios
         if (mediaType && row.dataset.type !== mediaType) show = false;
