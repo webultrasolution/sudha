@@ -43,6 +43,8 @@ $images_stmt = $pdo->prepare("
 ");
 $images_stmt->execute([$id]);
 $visual_data = $images_stmt->fetchAll();
+foreach ($visual_data as &$row) $row['image'] = proposalItemPhotos($pdo, $row['site_id'], $row['image']);
+unset($row);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -397,7 +399,7 @@ $visual_data = $images_stmt->fetchAll();
     <?php
     foreach ($visual_data as $v):
         $dim = (int) $v['width'] . "X" . (int) $v['height'];
-        $rateVal = floatval($v['sale_rate']);
+        $rateVal = floatval($v['amount']); // the offer rate, same as the table above and the PPT; sale_rate is the original card rate
         $rateFormatted = number_format($rateVal, 0, '.', '');
         $caption = "{$v['site_city']} {$dim}. {$v['light_type']} ( {$v['site_type']} ) . Rs.{$rateFormatted} PM";
         ?>

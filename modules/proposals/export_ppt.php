@@ -26,6 +26,9 @@ $items = $pdo->prepare("
 ");
 $items->execute([$id]);
 $slides_data = $items->fetchAll();
+foreach ($slides_data as &$row) $row['image'] = proposalItemPhotos($pdo, $row['site_id'], $row['image']);
+unset($row);
+$plainText = fn($v) => html_entity_decode((string)$v, ENT_QUOTES, 'UTF-8'); // names are stored escaped ("&amp;"); PDF and PPT need plain text
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -122,6 +125,8 @@ $slides_data = $items->fetchAll();
         .image-container img {
             max-width: 100%;
             max-height: 100%;
+            min-width: 0;
+            min-height: 0; /* a tall photo must shrink into its box, not push out of it */
             object-fit: contain;
             transition: transform 0.5s ease;
         }
@@ -214,11 +219,9 @@ $slides_data = $items->fetchAll();
                 width: 100% !important; 
                 background: white !important;
             }
-            .nav-controls, .slide-info { display: none !important; }
+            body > *:not(.slide), .intro-content .control-btn { display: none !important; } /* also what browser extensions add: it made an extra blank page */
             .slide { 
                 display: flex !important; 
-                page-break-after: always !important; 
-                break-after: page !important;
                 height: 100% !important; 
                 width: 100% !important; 
                 box-sizing: border-box !important;
@@ -230,7 +233,12 @@ $slides_data = $items->fetchAll();
                 animation: none !important;
                 opacity: 1 !important;
                 visibility: visible !important;
+                /* One slide = one page: nothing may spill onto the next page */
+                overflow: hidden !important;
+                break-inside: avoid !important;
             }
+            .slide + .slide { page-break-before: always !important; break-before: page !important; }
+            .image-container { min-height: 0 !important; box-shadow: none !important; }
         }
         @page {
             size: landscape;
@@ -289,7 +297,7 @@ $slides_data = $items->fetchAll();
                 
                 $rows = ceil($imgCount / $cols);
             ?>
-                <div style="position: absolute; top: 0; left: 0; display: grid; grid-template-columns: repeat(<?php echo $cols; ?>, 1fr); grid-template-rows: repeat(<?php echo $rows; ?>, 1fr); width: 100%; height: 100%; gap: 15px; padding: 15px; box-sizing: border-box;">
+                <div style="position: absolute; top: 0; left: 0; display: grid; grid-template-columns: repeat(<?php echo $cols; ?>, minmax(0, 1fr)); grid-template-rows: repeat(<?php echo $rows; ?>, minmax(0, 1fr)); width: 100%; height: 100%; gap: 15px; padding: 15px; box-sizing: border-box;">
                     <?php foreach ($images as $img): ?>
                         <img class="lazy-slide-img" data-idx="<?php echo $index; ?>" data-img="<?php echo htmlspecialchars(trim($img)); ?>" src="../../uploads/sites/<?php echo htmlspecialchars(trim($img)); ?>" alt="Site" style="width: 100%; height: 100%; object-fit: <?php echo $imgCount === 1 ? 'contain' : 'cover'; ?>; border-radius: 12px;">
                     <?php endforeach; ?>
@@ -316,7 +324,7 @@ $slides_data = $items->fetchAll();
         <?php if (isset($_SESSION['user_role']) && $_SESSION['user_role'] === 'admin'): ?>
         <button class="control-btn" title="Email Presentation" onclick="emailPresentation()"><i class="fas fa-envelope" style="color: #0d9488;"></i></button>
         <?php endif; ?>
-        <button class="control-btn" title="Print / Save PDF" onclick="printPDF()"><i class="fas fa-file-pdf" style="color: #e11d48;"></i></button>
+        <button class="control-btn" title="Download PDF" onclick="downloadPDF()"><i class="fas fa-file-pdf" style="color: #e11d48;"></i></button>
         <button class="control-btn" title="Download PPTX" onclick="downloadPPTX()"><i class="fas fa-file-powerpoint" style="color: #ea580c;"></i></button>
         <button class="control-btn" onclick="prevSlide()"><i class="fas fa-chevron-left"></i></button>
         <button class="control-btn" onclick="nextSlide()"><i class="fas fa-chevron-right"></i></button>
@@ -324,16 +332,17 @@ $slides_data = $items->fetchAll();
     </div>
 
     <!-- PPTX Generation Library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/gh/gitbrent/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 
     <script>
         // Data for PPTX
-        const campaignName = <?php echo json_encode($proposal['campaign_name']); ?>;
-        const clientName = <?php echo json_encode($proposal['client_name']); ?>;
+        const campaignName = <?php echo json_encode($plainText($proposal['campaign_name'])); ?>;
+        const clientName = <?php echo json_encode($plainText($proposal['client_name'])); ?>;
         const clientEmail = <?php echo json_encode($proposal['client_email'] ?? ''); ?>;
         const proposalNumber = <?php echo json_encode($proposal['proposal_number']); ?>;
         const currentDate = <?php echo json_encode(date('F Y')); ?>;
-        const slidesData = <?php echo json_encode($slides_data); ?>;
+        const slidesData = <?php echo json_encode(array_map(fn($s) => array_merge($s, ['site_name' => $plainText($s['site_name']), 'site_city' => $plainText($s['site_city'])]), $slides_data)); ?>;
 
         // Dynamic compression to keep PPTX export size under 5 MB while maintaining crystal clear HD photo quality
         const totalSlidesCount = Math.max(1, slidesData.length);
@@ -410,7 +419,7 @@ $slides_data = $items->fetchAll();
 
         async function getBase64Image(url) {
             try {
-                const response = await fetch(encodeURI(url));
+                const response = await fetch(encodeURI(url).replace(/#/g, '%23'));
                 if (!response.ok) return null;
                 const contentType = response.headers.get('content-type') || '';
                 if (!contentType.startsWith('image/')) return null;
@@ -585,6 +594,132 @@ $slides_data = $items->fetchAll();
 
             // Trigger browser print dialog
             window.print();
+        }
+
+        // ---- Direct PDF download: each slide is drawn here with its photos, so nothing depends on the browser's
+        // print preview (it left some photo boxes empty). printPDF() stays as the fallback and for Ctrl+P.
+        const loadPic = src => new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+
+        // Draw a picture inside a box: whole photo (contain) or filling it with the overflow cropped evenly (cover)
+        function drawPic(ctx, pic, x, y, w, h, cover) {
+            const k = (cover ? Math.max : Math.min)(w / pic.width, h / pic.height);
+            const pw = pic.width * k, ph = pic.height * k;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(x, y, w, h);
+            ctx.clip();
+            ctx.drawImage(pic, x + (w - pw) / 2, y + (h - ph) / 2, pw, ph);
+            ctx.restore();
+        }
+
+        // Text centred at cx, wrapped to maxLines; the font shrinks until it fits. Returns the lines drawn.
+        function drawText(ctx, text, cx, top, maxW, size, weight, color, maxLines, underline) {
+            let lines;
+            for (; ; size -= 2) {
+                ctx.font = `${weight} ${size}px Outfit, Arial, sans-serif`;
+                lines = [''];
+                for (const word of String(text).trim().split(/\s+/)) {
+                    const t = lines[lines.length - 1] ? lines[lines.length - 1] + ' ' + word : word;
+                    if (ctx.measureText(t).width <= maxW || !lines[lines.length - 1]) lines[lines.length - 1] = t; else lines.push(word);
+                }
+                if (size <= 18 || (lines.length <= maxLines && lines.every(l => ctx.measureText(l).width <= maxW))) break;
+            }
+            ctx.fillStyle = color;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'alphabetic';
+            lines.forEach((l, i) => {
+                const y = top + size + i * size * 1.35, lw = ctx.measureText(l).width;
+                ctx.fillText(l, cx, y);
+                if (underline) ctx.fillRect(cx - lw / 2, y + size * 0.2, lw, 3);
+            });
+            return lines.length * size * 1.35;
+        }
+
+        async function buildPDF() {
+            const W = 1920, H = 1080, missing = [];
+            const pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'px', format: [W, H], hotfixes: ['px_scaling'], compress: true });
+            await Promise.all(['300', '800', '900'].map(w => document.fonts.load(`${w} 40px Outfit`))).catch(() => {});
+            const logo = base64Cache['logo'] ? await loadPic(base64Cache['logo']) : null;
+            const captions = Array.from(document.querySelectorAll('.caption-text')).map(c => c.textContent);
+            const canvas = document.createElement('canvas');
+            canvas.width = W;
+            canvas.height = H;
+            const ctx = canvas.getContext('2d');
+            const blank = () => { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H); };
+            const addPage = n => {
+                if (n) pdf.addPage([W, H], 'landscape');
+                pdf.addImage(canvas.toDataURL('image/jpeg', 0.88), 'JPEG', 0, 0, W, H);
+            };
+
+            blank();
+            if (logo) drawPic(ctx, logo, W / 2 - 400, 170, 800, 170);
+            let y = 420;
+            y += drawText(ctx, campaignName || 'Media Plan', W / 2, y, 1500, 100, 900, '#0f172a', 2);
+            ctx.fillStyle = '#0d9488';
+            ctx.fillRect(W / 2 - 60, y + 40, 120, 8);
+            y += 90;
+            y += drawText(ctx, 'PREPARED FOR', W / 2, y, 1500, 36, 300, '#64748b', 1) + 10;
+            drawText(ctx, clientName || 'Client', W / 2, y, 1500, 62, 800, '#0f172a', 2);
+            addPage(0);
+
+            for (let idx = 0; idx < slidesData.length; idx++) {
+                const files = parseImageFilenames(slidesData[idx].image), pics = [];
+                for (const file of files) {
+                    const key = `${idx}_${file}`;
+                    if (!base64Cache[key]) base64Cache[key] = await getBase64Image('../../uploads/sites/' + file);   // one more try
+                    const pic = base64Cache[key] ? await loadPic(base64Cache[key]) : null;
+                    if (pic) pics.push(pic); else missing.push(slidesData[idx].site_name || slidesData[idx].site_code);
+                }
+
+                blank();
+                if (logo) {
+                    const lw = Math.min(400, 70 * logo.width / logo.height);
+                    drawPic(ctx, logo, 60, 40, lw, 70);
+                }
+                ctx.font = '800 30px Outfit, Arial, sans-serif';
+                ctx.fillStyle = '#64748b';
+                ctx.textAlign = 'right';
+                ctx.textBaseline = 'middle';
+                ctx.fillText((campaignName || '').toUpperCase(), W - 60, 76, 1300);
+                ctx.fillStyle = '#e2e8f0';
+                ctx.fillRect(60, 130, W - 120, 2);
+
+                const bx = 60, by = 155, bw = W - 120, bh = 750, gap = 16;
+                ctx.fillStyle = '#f8fafc';
+                ctx.fillRect(bx, by, bw, bh);
+                if (pics.length) {
+                    const n = pics.length, cols = n >= 10 ? 4 : n >= 5 ? 3 : n >= 2 ? 2 : 1, rows = Math.ceil(n / cols);
+                    const cw = (bw - gap * (cols + 1)) / cols, ch = (bh - gap * (rows + 1)) / rows;
+                    pics.forEach((pic, i) => drawPic(ctx, pic, bx + gap + (i % cols) * (cw + gap), by + gap + Math.floor(i / cols) * (ch + gap), cw, ch, n > 1));
+                } else {
+                    drawText(ctx, 'NO IMAGE AVAILABLE FOR THIS SITE', W / 2, by + bh / 2 - 30, 1500, 40, 800, '#94a3b8', 1);
+                }
+                drawText(ctx, captions[idx] || '', W / 2, 930, W - 160, 46, 800, '#dc2626', 2, true);
+                addPage(idx + 1);
+                await new Promise(res => setTimeout(res));          // keep the page responsive on long plans
+            }
+            return { pdf, missing };
+        }
+
+        async function downloadPDF() {
+            if (!window.jspdf) return printPDF();
+            Swal.fire({ title: 'Preparing PDF', html: 'Adding the site photos...', allowOutsideClick: false, showConfirmButton: false, didOpen: () => Swal.showLoading() });
+            try {
+                await imageLoadingPromise;
+                const { pdf, missing } = await buildPDF();
+                pdf.save(`MediaPlan_${(campaignName || 'Export').replace(/[^a-z0-9]+/gi, '_')}.pdf`);
+                if (missing.length) {
+                    const box = document.createElement('div');
+                    box.textContent = 'These photos could not be opened: ' + [...new Set(missing)].join(', ');
+                    Swal.fire({ icon: 'warning', title: 'PDF downloaded', html: box });
+                } else {
+                    Swal.fire({ icon: 'success', title: 'PDF downloaded', timer: 1800, showConfirmButton: false });
+                }
+            } catch (err) {
+                console.error('PDF error:', err);
+                Swal.close();
+                printPDF();
+            }
         }
 
         function buildPPTX() {

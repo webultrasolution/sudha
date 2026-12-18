@@ -1466,4 +1466,24 @@ function ledgerPeriodLines($row) {
     if (empty($row['start_date']) || empty($row['end_date'])) return [];
     return servicePeriodLines([['service' => '', 'start' => $row['start_date'], 'end' => $row['end_date']]]);
 }
+
+/**
+ * Photos of a proposal item that really exist in uploads/sites, as a comma list. A photo chosen earlier may have been
+ * deleted or replaced on the site since; then the site's current main photo is used instead of an empty box.
+ */
+function proposalItemPhotos($pdo, $siteId, $selected) {
+    $dir = __DIR__ . '/../uploads/sites/';
+    $files = [];
+    if (preg_match_all('/(.+?\.(?:jpe?g|png|webp|gif|bmp|avif))(?:\s*,\s*|$)/i', (string)$selected, $m)) {
+        $files = array_filter(array_map('trim', $m[1]), fn($f) => is_file($dir . $f));
+    }
+    if (!$files) {
+        $stmt = $pdo->prepare("SELECT filename FROM site_images WHERE site_id = ? ORDER BY is_primary DESC, id ASC");
+        $stmt->execute([$siteId]);
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $f) {
+            if (is_file($dir . $f)) { $files = [$f]; break; }
+        }
+    }
+    return implode(',', $files);
+}
 ?>
