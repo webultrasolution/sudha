@@ -785,12 +785,13 @@ function getVendorPayments($pdo, $from, $to, $entityId = null) {
 
 // 15. Inventory: Dead / Available Sites
 function getInventoryStatus($pdo, $status = 'available') {
-    // status: available, booked, dead (maintenance or no bookings ever)
+    // status: booked = a rental is running today (sites.status is never set to it), maintenance = marked so on the site, available = the rest
     $query = "
-        SELECT 
-            s.id, s.site_code, s.name, s.city, s.type, s.status, s.card_rate
-        FROM sites s
-        WHERE s.status = ?
+        SELECT x.id, x.site_code, x.name, x.city, x.type, x.card_rate, x.current_client, x.current_campaign, x.current_end_date,
+            CASE WHEN x.current_campaign IS NOT NULL THEN 'booked' WHEN x.status = 'maintenance' THEN 'maintenance' ELSE 'available' END as status
+        FROM (SELECT s.*, " . siteCurrentRentalSelect() . " FROM sites s) x
+        HAVING status = ?
+        ORDER BY x.current_end_date, x.site_code
     ";
     $stmt = $pdo->prepare($query);
     $stmt->execute([$status]);
