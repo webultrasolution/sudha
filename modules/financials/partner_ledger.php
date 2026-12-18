@@ -703,7 +703,19 @@ $outstandingCardLabelColor = $isAdvance ? '#059669' : ($outstanding > 0 ? '#ef44
                 <td style="padding: 0.65rem 0.5rem; color: #475569; font-size: 0.8rem; white-space: nowrap;"><?php echo date('d M Y', strtotime($item['date'])); ?></td>
                 <td style="padding: 0.65rem 0.5rem; color: #475569; font-size: 0.8rem; white-space: nowrap;">
                     <?php 
-                    if (!empty($item['start_date']) && !empty($item['end_date'])) {
+                    $svcPeriods = ($pType === 'client' && ($item['sub_type'] ?? '') === 'rental_tax')
+                        ? bookingServicePeriods($pdo, $item['booking_id'] ?? 0, $item['start_date'] ?? '', $item['end_date'] ?? '') : [];
+                    $svcPeriods = array_filter($svcPeriods, fn($sp) => $sp['start'] !== '');
+                    if ($svcPeriods) {
+                        // Each service with its own dates, as on the invoice; the name only when there are several
+                        foreach (array_values($svcPeriods) as $spIdx => $sp) {
+                            echo '<div' . ($spIdx ? ' style="margin-top: 5px;"' : '') . '>';
+                            if (count($svcPeriods) > 1) echo '<div style="font-size: 0.64rem; color: #0f766e; font-weight: 700;">' . htmlspecialchars($sp['service']) . '</div>';
+                            echo date('d M Y', strtotime($sp['start']));
+                            if ($sp['end'] !== '') echo '<div style="font-size: 0.72rem; color: #94a3b8;">to ' . date('d M Y', strtotime($sp['end'])) . '</div>';
+                            echo '</div>';
+                        }
+                    } elseif (!empty($item['start_date']) && !empty($item['end_date'])) {
                         // Two lines (from / to) so the period column stays narrow
                         echo date('d M Y', strtotime($item['start_date'])) . '<div style="font-size: 0.72rem; color: #94a3b8;">to ' . date('d M Y', strtotime($item['end_date'])) . '</div>';
                     } else {

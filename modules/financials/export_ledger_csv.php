@@ -44,7 +44,7 @@ if ($pType === 'client') {
                CASE WHEN b.confirmation_type = 'email' THEN b.email_date ELSE b.customer_po_date END as po_date,
                'Invoice' as entry_type,
                'Renting' as service_type,
-               b.start_date, b.end_date,
+               b.start_date, b.end_date, i.booking_id,
                CONVERT(b.customer_po_file USING utf8mb4) COLLATE utf8mb4_unicode_ci as customer_po_file
         FROM invoices i
         JOIN bookings b ON i.booking_id = b.id
@@ -59,6 +59,9 @@ if ($pType === 'client') {
     $stmtInv = $pdo->prepare($invSql);
     $stmtInv->execute($invParams);
     foreach ($stmtInv->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        // Services and their own dates, as printed on the invoice
+        $r['service_periods'] = bookingServicePeriods($pdo, $r['booking_id'], $r['start_date'], $r['end_date']);
+        $r['service_type'] = bookingServiceNames($r['service_periods']) ?: $r['service_type'];
         $ledger[] = $r;
     }
 
@@ -249,7 +252,7 @@ $paySql = "
                END,
                NULL
            ) as po_date,
-           p.invoice_id, p.proposal_id,
+           p.invoice_id, p.proposal_id, i.booking_id,
            CONVERT(i.invoice_number USING utf8mb4) COLLATE utf8mb4_unicode_ci as invoice_number,
            COALESCE(CONVERT(po.po_number USING utf8mb4) COLLATE utf8mb4_unicode_ci, CONVERT(vpr.po_number USING utf8mb4) COLLATE utf8mb4_unicode_ci) as po_number_linked,
            p.approval_status,
@@ -296,6 +299,7 @@ foreach ($payments as $pay) {
 }
 
 foreach ($payments as $pay) {
+    if (!empty($pay['booking_id'])) $pay['service_type'] = bookingServiceNames(bookingServicePeriods($pdo, $pay['booking_id'])) ?: $pay['service_type'];
     $pay['entry_type'] = ($pType == 'client') ? 'Payment Received' : 'Payment Made';
     $pay['ref_date'] = $pay['date'];
     $pay['debit'] = 0;
@@ -454,6 +458,17 @@ echo '<?mso-application progid="Excel.Sheet"?>' . "\n";
    <Interior ss:Color="#17A589" ss:Pattern="Solid"/>
   </Style>
   <Style ss:ID="CellInvoice">
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#DDDDDD"/>
+    <Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#DDDDDD"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#DDDDDD"/>
+    <Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#DDDDDD"/>
+   </Borders>
+   <Font ss:FontName="Arial" x:Family="Swiss" ss:Size="10"/>
+   <Interior ss:Color="#FFF7ED" ss:Pattern="Solid"/>
+  </Style>
+  <Style ss:ID="CellInvoiceWrap">
+   <Alignment ss:Vertical="Bottom" ss:WrapText="1"/>
    <Borders>
     <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#DDDDDD"/>
     <Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#DDDDDD"/>
@@ -673,7 +688,7 @@ echo '<?mso-application progid="Excel.Sheet"?>' . "\n";
    <Column ss:Width="130"/> <!-- Cust PO No -->
    <Column ss:Width="90"/> <!-- PO Date -->
    <Column ss:Width="180"/> <!-- Campaign / Brand -->
-   <Column ss:Width="150"/> <!-- Period -->
+   <Column ss:Width="205"/> <!-- Period -->
    <Column ss:Width="90"/> <!-- Type -->
    <Column ss:Width="200"/> <!-- Remark -->
    <Column ss:Width="110"/>
@@ -793,10 +808,8 @@ echo '<?mso-application progid="Excel.Sheet"?>' . "\n";
         if (!empty($row['brand_name'])) $cParts[] = trim($row['brand_name']);
         echo htmlspecialchars(implode(' / ', $cParts));
     ?></Data></Cell>
-    <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php 
-        echo (!empty($row['start_date']) && !empty($row['end_date'])) 
-            ? (date('d M Y', strtotime($row['start_date'])) . ' - ' . date('d M Y', strtotime($row['end_date']))) 
-            : ''; 
+    <Cell ss:StyleID="<?php echo $isPayment ? $cellStyle : 'CellInvoiceWrap'; ?>"><Data ss:Type="String"><?php 
+        echo implode('&#10;', array_map('htmlspecialchars', ledgerPeriodLines($row)));
     ?></Data></Cell>
     <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php echo htmlspecialchars($row['entry_type']); ?></Data></Cell>
     <Cell ss:StyleID="<?php echo $cellStyle; ?>"><Data ss:Type="String"><?php echo htmlspecialchars(ledgerRemarkOnly($row['remark'] ?? '')); ?></Data></Cell>

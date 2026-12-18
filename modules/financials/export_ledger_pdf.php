@@ -46,7 +46,7 @@ if ($pType === 'client') {
                CASE WHEN b.confirmation_type = 'email' THEN b.email_date ELSE b.customer_po_date END as po_date,
                'Invoice' as entry_type,
                'Renting' as service_type,
-               b.start_date, b.end_date,
+               b.start_date, b.end_date, i.booking_id,
                CONVERT(b.customer_po_file USING utf8mb4) COLLATE utf8mb4_unicode_ci as customer_po_file
         FROM invoices i
         JOIN bookings b ON i.booking_id = b.id
@@ -61,6 +61,9 @@ if ($pType === 'client') {
     $stmtInv = $pdo->prepare($invSql);
     $stmtInv->execute($invParams);
     foreach ($stmtInv->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        // Services and their own dates, as printed on the invoice
+        $r['service_periods'] = bookingServicePeriods($pdo, $r['booking_id'], $r['start_date'], $r['end_date']);
+        $r['service_type'] = bookingServiceNames($r['service_periods']) ?: $r['service_type'];
         $ledger[] = $r;
     }
 
@@ -251,7 +254,7 @@ $paySql = "
                END,
                NULL
            ) as po_date,
-           p.invoice_id, p.proposal_id,
+           p.invoice_id, p.proposal_id, i.booking_id,
            CONVERT(i.invoice_number USING utf8mb4) COLLATE utf8mb4_unicode_ci as invoice_number,
            COALESCE(CONVERT(po.po_number USING utf8mb4) COLLATE utf8mb4_unicode_ci, CONVERT(vpr.po_number USING utf8mb4) COLLATE utf8mb4_unicode_ci) as po_number_linked,
            p.approval_status,
@@ -298,6 +301,7 @@ foreach ($payments as $pay) {
 }
 
 foreach ($payments as $pay) {
+    if (!empty($pay['booking_id'])) $pay['service_type'] = bookingServiceNames(bookingServicePeriods($pdo, $pay['booking_id'])) ?: $pay['service_type'];
     $pay['entry_type'] = ($pType == 'client') ? 'Payment Received' : 'Payment Made';
     $pay['ref_date'] = $pay['date'];
     $pay['debit'] = 0;
@@ -1324,9 +1328,8 @@ $isAdvance = ($outstanding < 0);
 
                     <td style="font-size: 9px; color: var(--slate-600);">
                         <?php 
-                        echo (!empty($row['start_date']) && !empty($row['end_date'])) 
-                            ? (date('d M Y', strtotime($row['start_date'])) . ' - ' . date('d M Y', strtotime($row['end_date']))) 
-                            : '—'; 
+                        $periodLines = ledgerPeriodLines($row);
+                        echo $periodLines ? implode('<br>', array_map('htmlspecialchars', $periodLines)) : '—';
                         ?>
                     </td>
 

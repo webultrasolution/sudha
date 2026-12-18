@@ -1400,4 +1400,70 @@ function ledgerRemarkOnly($notes) {
     }
     return $t;
 }
+
+/**
+ * Period of each service billed in a booking's invoice, same dates as the printed invoice:
+ * Renting = first start to last end of the rental lines; Printing / Mounting = the day it was done
+ * (its own date, else the line's start date), or a range when the sites were done on different days.
+ * Returns [['service' => 'Renting', 'start' => 'Y-m-d', 'end' => 'Y-m-d' or ''], ...]; 'end' is '' for a single day.
+ * A booking with no billed line gives one entry with the given fallback dates and no service name.
+ */
+function bookingServicePeriods($pdo, $bookingId, $fallbackStart = '', $fallbackEnd = '') {
+    static $cache = [];
+    $bookingId = (int)$bookingId;
+    $ok = fn($d) => (!empty($d) && strpos((string)$d, '0000-00-00') !== 0) ? substr((string)$d, 0, 10) : '';
+    $fs = $ok($fallbackStart);
+    $fe = $ok($fallbackEnd);
+    $key = "$bookingId|$fs|$fe";
+    if (isset($cache[$key])) return $cache[$key];
+
+    $dates = ['Renting' => [], 'Printing' => [], 'Mounting' => []];
+    if ($bookingId > 0) {
+        $stmt = $pdo->prepare("SELECT amount, client_print_rate, client_mount_rate, start_date, end_date, print_start_date, mount_start_date
+                               FROM booking_items WHERE booking_id = ?");
+        $stmt->execute([$bookingId]);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $start = $ok($r['start_date']) ?: $fs;
+            $end   = $ok($r['end_date']) ?: $fe;
+            if ((float)$r['amount'] > 0)            $dates['Renting'][]  = [$start, $end];
+            if ((float)$r['client_print_rate'] > 0) { $d = $ok($r['print_start_date']) ?: $start; $dates['Printing'][] = [$d, $d]; }
+            if ((float)$r['client_mount_rate'] > 0) { $d = $ok($r['mount_start_date']) ?: $start; $dates['Mounting'][] = [$d, $d]; }
+        }
+    }
+    $out = [];
+    foreach ($dates as $service => $list) {
+        if (!$list) continue;
+        $starts = array_filter(array_column($list, 0));
+        $ends   = array_filter(array_column($list, 1));
+        $start  = $starts ? min($starts) : '';
+        $end    = $ends ? max($ends) : '';
+        if ($service !== 'Renting' && $end === $start) $end = '';
+        $out[] = ['service' => $service, 'start' => $start, 'end' => $end];
+    }
+    if (!$out) $out[] = ['service' => '', 'start' => $fs, 'end' => $fe];
+    return $cache[$key] = $out;
+}
+
+/** "Renting, Mounting" for a booking's invoice. */
+function bookingServiceNames($periods) {
+    return implode(', ', array_filter(array_column($periods, 'service')));
+}
+
+/** One text line per service ("Renting: 15 Sep 2026 - 29 Oct 2026"); the service name only when there are several. */
+function servicePeriodLines($periods, $format = 'd M Y', $sep = ' - ') {
+    $lines = [];
+    foreach ($periods as $p) {
+        if (empty($p['start'])) continue;
+        $text = date($format, strtotime($p['start'])) . (!empty($p['end']) ? $sep . date($format, strtotime($p['end'])) : '');
+        $lines[] = (count($periods) > 1 && $p['service'] !== '' ? $p['service'] . ': ' : '') . $text;
+    }
+    return $lines;
+}
+
+/** Period lines of a ledger row: per service for a booking invoice, else the row's own start/end dates. */
+function ledgerPeriodLines($row) {
+    if (!empty($row['service_periods'])) return servicePeriodLines($row['service_periods']);
+    if (empty($row['start_date']) || empty($row['end_date'])) return [];
+    return servicePeriodLines([['service' => '', 'start' => $row['start_date'], 'end' => $row['end_date']]]);
+}
 ?>

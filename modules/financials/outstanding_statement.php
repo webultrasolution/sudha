@@ -61,7 +61,10 @@ $creditText = function ($c) use ($isVendor) {
 };
 $dmy = fn($d) => $d ? date('d-M-Y', strtotime($d)) : '';
 // Booking / PO period of a bill ("01-Nov-2025 to 31-Jan-2026"); printing bills have none
-$period = fn($b) => !empty($b['period_from']) ? $dmy($b['period_from']) . (!empty($b['period_to']) ? ' to ' . $dmy($b['period_to']) : '') : '';
+// An invoice with several services (rent + mounting...) gives one line per service with its own dates
+$periodLines = fn($b) => servicePeriodLines(!empty($b['booking_id'])
+    ? bookingServicePeriods($pdo, $b['booking_id'], $b['period_from'], $b['period_to'])
+    : [['service' => '', 'start' => $b['period_from'] ?? '', 'end' => $b['period_to'] ?? '']], 'd-M-Y', ' to ');
 $sumCol = fn($k) => round(array_sum(array_column($st['bills'], $k)), 2);
 // Lines shown under the bill number, one fact per line: type, PO, client PO + date, campaign, brand
 $billInfo = function ($b) use ($isVendor, $dmy) {
@@ -83,7 +86,7 @@ $fileBase = $L['file'] . '_' . preg_replace('/[^A-Za-z0-9]+/', '_', trim($client
 // Excel (SpreadsheetML, same approach as the existing ledger Excel export)
 // ---------------------------------------------------------------------------------------------
 if (($_GET['format'] ?? '') === 'excel') {
-    $x = fn($v) => htmlspecialchars((string)$v, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+    $x = fn($v) => str_replace("\n", '&#10;', htmlspecialchars((string)$v, ENT_XML1 | ENT_QUOTES, 'UTF-8'));
     $cell = fn($v, $style = 'Txt', $type = 'String') => '<Cell ss:StyleID="' . $style . '"><Data ss:Type="' . $type . '">' . $x($v) . '</Data></Cell>';
     $num = fn($v, $style = 'Num') => '<Cell ss:StyleID="' . $style . '"><Data ss:Type="Number">' . round((float)$v, 2) . '</Data></Cell>';
     header('Content-Type: application/vnd.ms-excel; charset=utf-8');
@@ -92,6 +95,7 @@ if (($_GET['format'] ?? '') === 'excel') {
     echo '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">';
     echo '<Styles>
         <Style ss:ID="Txt"><Font ss:FontName="Calibri" ss:Size="10"/></Style>
+        <Style ss:ID="Wrap"><Font ss:FontName="Calibri" ss:Size="10"/><Alignment ss:WrapText="1"/></Style>
         <Style ss:ID="Title"><Font ss:FontName="Calibri" ss:Size="14" ss:Bold="1"/></Style>
         <Style ss:ID="Bold"><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1"/></Style>
         <Style ss:ID="Head"><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#0F766E" ss:Pattern="Solid"/><Alignment ss:WrapText="1"/></Style>
@@ -100,7 +104,7 @@ if (($_GET['format'] ?? '') === 'excel') {
         <Style ss:ID="Red"><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#B91C1C"/></Style>
     </Styles>';
     echo '<Worksheet ss:Name="Outstanding"><Table>';
-    foreach ([6, 20, 16, 14, 24, 16, 24, 26, 15, 13, 15, ...($showBal ? [16] : []), 13] as $w) echo '<Column ss:Width="' . ($w * 6) . '"/>';
+    foreach ([6, 20, 16, 14, 24, 16, 24, 36, 15, 13, 15, ...($showBal ? [16] : []), 13] as $w) echo '<Column ss:Width="' . ($w * 6) . '"/>';
     echo '<Row>' . $cell($company['name'], 'Title') . '</Row>';
     echo '<Row>' . $cell(ucwords(strtolower($L['title'])) . ' as on ' . $dmy($asOf), 'Bold') . '</Row>';
     echo '<Row>' . $cell(($isVendor ? 'Vendor: ' : 'Client: ') . trim($client['name']), 'Bold') . '</Row>';
@@ -116,7 +120,7 @@ if (($_GET['format'] ?? '') === 'excel') {
         }
         $camp = trim((string)($b['campaign_name'] ?? ''));
         echo '<Row>' . $cell($i + 1) . $cell($b['bill_no']) . $cell($b['kind']) . $cell($dmy($b['bill_date']) . ($isBf($b) ? ' (b/f)' : ''))
-           . $cell($clientPo ?: '—') . $cell($poDate ?: '—') . $cell($camp ?: '—') . $cell($period($b))
+           . $cell($clientPo ?: '—') . $cell($poDate ?: '—') . $cell($camp ?: '—') . $cell(implode("\n", $periodLines($b)), 'Wrap')
            . $num($b['base']) . $num($b['gst']) . $num($b['total']) . ($showBal ? $num($b['balance']) : '')
            . $cell($b['overdue_days'] . ' days', 'Red') . '</Row>';
     }
@@ -302,7 +306,7 @@ logActivity('view', 'outstanding_statement', $partnerId, 'Outstanding statement 
                         <div class="sub" style="font-size: 8.5px; color: #64748b;">Brand: <?php echo htmlspecialchars($brand); ?></div>
                     <?php endif; ?>
                 </td>
-                <td class="nw"><?php if (!empty($b['period_from'])): ?><?php echo $dmy($b['period_from']); ?><?php if (!empty($b['period_to'])): ?><div class="sub">to <?php echo $dmy($b['period_to']); ?></div><?php endif; ?><?php else: ?>—<?php endif; ?></td>
+                <td class="nw"><?php echo implode('<br>', array_map(fn($l) => str_replace([': ', ' to '], [':<br>', '<div class="sub">to ', ], htmlspecialchars($l)) . (strpos($l, ' to ') !== false ? '</div>' : ''), $periodLines($b))) ?: '—'; ?></td>
                 <td class="r"><?php echo formatCurrency($b['base']); ?></td>
                 <td class="r"><?php echo formatCurrency($b['gst']); ?></td>
                 <?php if ($showBal): ?>

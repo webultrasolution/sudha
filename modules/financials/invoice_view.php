@@ -105,11 +105,8 @@ $items = $stmtItems->fetchAll();
             <strong>Period:</strong> <?php 
             $sDate = (!empty($invoice['booking_start']) && $invoice['booking_start'] !== '0000-00-00') ? $invoice['booking_start'] : ($invoice['start_date'] ?? '');
             $eDate = (!empty($invoice['booking_end']) && $invoice['booking_end'] !== '0000-00-00') ? $invoice['booking_end'] : ($invoice['end_date'] ?? '');
-            if (!empty($sDate) && $sDate !== '0000-00-00' && !empty($eDate) && $eDate !== '0000-00-00') {
-                echo date('d M Y', strtotime($sDate)) . ' to ' . date('d M Y', strtotime($eDate));
-            } else {
-                echo 'N/A';
-            }
+            $periodLines = servicePeriodLines(bookingServicePeriods($pdo, $invoice['booking_id'], $sDate, $eDate), 'd M Y', ' to ');
+            echo $periodLines ? implode('<br>', array_map('htmlspecialchars', $periodLines)) : 'N/A';
             ?>
         </div>
     </div>

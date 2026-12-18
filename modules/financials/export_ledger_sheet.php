@@ -53,7 +53,7 @@ try {
                    CASE WHEN b.confirmation_type = 'email' THEN b.email_date ELSE b.customer_po_date END as po_date,
                    'Invoice' as entry_type,
                    'Renting' as service_type,
-                   b.start_date, b.end_date,
+                   b.start_date, b.end_date, i.booking_id,
                    CONVERT(b.customer_po_file USING utf8mb4) COLLATE utf8mb4_unicode_ci as customer_po_file
             FROM invoices i
             JOIN bookings b ON i.booking_id = b.id
@@ -68,6 +68,9 @@ try {
         $stmtInv = $pdo->prepare($invSql);
         $stmtInv->execute($invParams);
         foreach ($stmtInv->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            // Services and their own dates, as printed on the invoice
+            $r['service_periods'] = bookingServicePeriods($pdo, $r['booking_id'], $r['start_date'], $r['end_date']);
+            $r['service_type'] = bookingServiceNames($r['service_periods']) ?: $r['service_type'];
             $ledger[] = $r;
         }
 
@@ -258,7 +261,7 @@ try {
                    END,
                    NULL
                ) as po_date,
-               p.invoice_id, p.proposal_id,
+               p.invoice_id, p.proposal_id, i.booking_id,
                CONVERT(i.invoice_number USING utf8mb4) COLLATE utf8mb4_unicode_ci as invoice_number,
                COALESCE(CONVERT(po.po_number USING utf8mb4) COLLATE utf8mb4_unicode_ci, CONVERT(vpr.po_number USING utf8mb4) COLLATE utf8mb4_unicode_ci) as po_number_linked,
                p.approval_status,
@@ -292,6 +295,7 @@ try {
     $payments = $stmtPay->fetchAll(PDO::FETCH_ASSOC);
 
     foreach ($payments as $pay) {
+        if (!empty($pay['booking_id'])) $pay['service_type'] = bookingServiceNames(bookingServicePeriods($pdo, $pay['booking_id'])) ?: $pay['service_type'];
         $pay['entry_type'] = ($pType == 'client') ? 'Payment Received' : 'Payment Made';
         $pay['ref_date'] = $pay['date'];
         $pay['debit'] = 0;
@@ -495,9 +499,8 @@ try {
             $docRef = $row['ref'] ?? 'N/A';
         }
 
-        $periodStr = (!empty($row['start_date']) && !empty($row['end_date'])) 
-            ? (date('d M Y', strtotime($row['start_date'])) . ' - ' . date('d M Y', strtotime($row['end_date']))) 
-            : '';
+        $periodLines = ledgerPeriodLines($row);
+        $periodStr = implode('; ', $periodLines); // one line for the tab-separated copy
 
         $poDateStr = (!empty($row['po_date']) && $row['po_date'] !== '0000-00-00') ? date('d M Y', strtotime($row['po_date'])) : '';
 
@@ -541,7 +544,7 @@ try {
             '<td style="border: 1px solid #cbd5e1;">' . htmlspecialchars($row['po_number'] ?? '') . '</td>' .
             '<td style="text-align: center; border: 1px solid #cbd5e1;">' . htmlspecialchars($poDateStr) . '</td>' .
             '<td style="border: 1px solid #cbd5e1;">' . htmlspecialchars($campStr) . '</td>' .
-            '<td style="border: 1px solid #cbd5e1;">' . htmlspecialchars($periodStr) . '</td>' .
+            '<td style="border: 1px solid #cbd5e1;">' . implode('<br>', array_map('htmlspecialchars', $periodLines)) . '</td>' .
             '<td style="text-align: center; border: 1px solid #cbd5e1;">' . htmlspecialchars($row['entry_type']) . '</td>' .
             '<td style="border: 1px solid #cbd5e1;">' . htmlspecialchars(ledgerRemarkOnly($row['remark'] ?? '')) . '</td>' .
             '<td style="text-align: right; border: 1px solid #cbd5e1;">' . ($baseVal !== '—' ? number_format((float)$baseVal, 2) : '—') . '</td>' .

@@ -293,8 +293,13 @@ $clients = $pdo->query("SELECT id, name FROM partners WHERE type = 'client' ORDE
                     </td>
                     <td style="font-size: 0.875rem; white-space: nowrap; vertical-align: middle;">
                         <?php 
-                        if (!empty($i['start_date']) && $i['start_date'] !== '0000-00-00' && !empty($i['end_date']) && $i['end_date'] !== '0000-00-00') {
-                            echo '<span style="font-weight: 600; color: #475569;"><i class="fas fa-calendar-alt" style="color: #94a3b8; margin-right: 4px;"></i>' . date('d M', strtotime($i['start_date'])) . ' - ' . date('d M Y', strtotime($i['end_date'])) . '</span>';
+                        $svcPeriods = array_values(array_filter(bookingServicePeriods($pdo, $i['booking_id'], $i['start_date'], $i['end_date']), fn($sp) => $sp['start'] !== ''));
+                        if ($svcPeriods) {
+                            foreach ($svcPeriods as $sp) {
+                                if (count($svcPeriods) > 1) echo '<div style="font-size: 0.68rem; color: #0f766e; font-weight: 700;">' . htmlspecialchars($sp['service']) . '</div>';
+                                echo '<div style="font-weight: 600; color: #475569;"><i class="fas fa-calendar-alt" style="color: #94a3b8; margin-right: 4px;"></i>'
+                                   . ($sp['end'] !== '' ? date('d M', strtotime($sp['start'])) . ' - ' . date('d M Y', strtotime($sp['end'])) : date('d M Y', strtotime($sp['start']))) . '</div>';
+                            }
                         } else {
                             echo '<span style="color: #cbd5e1;">N/A</span>';
                         }

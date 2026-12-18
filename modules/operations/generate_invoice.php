@@ -61,7 +61,7 @@ $stmtItems->execute([$booking_id]);
 $rawItems = $stmtItems->fetchAll();
 
 $items = [];
-$sn = 1;
+$sn = 1; // every printed line (rental, printing, mounting) gets its own serial number
 foreach ($rawItems as $item) {
     $unit = max(1, intval($item['unit'] ?? 1));
     $sqft = floatval($item['width']) * floatval($item['height']) * $unit;
@@ -71,7 +71,7 @@ foreach ($rawItems as $item) {
     if ($saleAmount > 0) {
         $item['invoice_type'] = 'RENTAL';
         $item['sale_amount'] = $saleAmount;
-        $item['sn'] = $sn;
+        $item['sn'] = $sn++;
         $items[] = $item;
     }
     
@@ -81,7 +81,7 @@ foreach ($rawItems as $item) {
         $printItem = $item;
         $printItem['invoice_type'] = 'PRINTING';
         $printItem['sale_amount'] = $printRate * $sqft;
-        $printItem['sn'] = '';
+        $printItem['sn'] = $sn++;
         $printItem['hsn_code'] = !empty($item['hsn_code']) ? $item['hsn_code'] : '998366';
         $items[] = $printItem;
     }
@@ -92,12 +92,10 @@ foreach ($rawItems as $item) {
         $mountItem = $item;
         $mountItem['invoice_type'] = 'MOUNTING';
         $mountItem['sale_amount'] = $mountRate * $sqft;
-        $mountItem['sn'] = '';
+        $mountItem['sn'] = $sn++;
         $mountItem['hsn_code'] = !empty($item['mounting_hsn']) ? $item['mounting_hsn'] : (!empty($item['hsn_code']) ? $item['hsn_code'] : '998366');
         $items[] = $mountItem;
     }
-    
-    $sn++;
 }
 
 // Company details — entity priority: invoice entity → booking entity → active session entity → settings
