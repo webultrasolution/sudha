@@ -609,7 +609,7 @@ $canShareInvoice = !empty($invoiceData['id']) && ($invoiceData['approval_status'
 
         <!-- ── AMOUNT IN WORDS ── -->
         <div style="padding:10px; border-top:1px solid #000; border-bottom:1px solid #000; font-size:11px;">
-            <strong>Amount in Words:</strong> <span style="text-transform: capitalize;"><?php echo amountInWords($grand_total); ?> Only</span>
+            <strong>Amount in Words:</strong> <span style="text-transform: capitalize;"><?php echo amountInWords($grand_total); ?></span>
         </div>
 
         <!-- ── FOOTER (BANK + TERMS & SIGNATURE) ── -->

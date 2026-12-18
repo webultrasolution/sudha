@@ -579,7 +579,7 @@ if (empty($selected_rates)) die("No rates selected for this PO.");
 
     <div class="avoid-break">
         <div style="padding: 10px; border-top: 1px solid #000;">
-            <strong>Amount in Words:</strong> <span style="text-transform: capitalize;"><?php echo amountInWords($grand_total); ?> Only</span>
+            <strong>Amount in Words:</strong> <span style="text-transform: capitalize;"><?php echo amountInWords($grand_total); ?></span>
         </div>
 
         <div style="padding: 5px 10px; border-top: 1px solid #000; font-size: 8.5px; line-height: 1.25;">

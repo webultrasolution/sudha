@@ -499,7 +499,7 @@ $igst_pct = $isInterState ? 18 : 0;
 
     <div class="avoid-break">
         <div style="padding: 10px; border-top: 1px solid #000; font-size: 11px;">
-            <strong>Amount in Words:</strong> <span style="text-transform: capitalize;"><?php echo amountInWords($totalAmt); ?> Only</span>
+            <strong>Amount in Words:</strong> <span style="text-transform: capitalize;"><?php echo amountInWords($totalAmt); ?></span>
         </div>
 
         <div style="padding: 5px 10px; border-top: 1px solid #000; font-size: 8.5px; line-height: 1.25;">

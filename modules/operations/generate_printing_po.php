@@ -594,7 +594,7 @@ if (!empty($po_number_filter)) {
 
     <div class="avoid-break">
         <div style="padding: 10px; border-top: 1px solid #000;">
-            <strong>Amount in Words:</strong> <span style="text-transform: capitalize;"><?php echo amountInWords($grand_total); ?> Only</span>
+            <strong>Amount in Words:</strong> <span style="text-transform: capitalize;"><?php echo amountInWords($grand_total); ?></span>
         </div>
 
         <div style="padding: 10px; border-top: 1px solid #000; font-size: 9px;">
