@@ -21,9 +21,7 @@ include_once __DIR__ . '/../../includes/header.php';
 // Fetch Owned Sites with rich details, thumbnail, and current active booking status
 $sitesStmt = $pdo->prepare("SELECT s.*, p.name as vendor_name,
     (SELECT filename FROM site_images WHERE site_id = s.id ORDER BY id DESC LIMIT 1) as thumbnail_photo,
-    (SELECT b.campaign_name FROM booking_items bi JOIN bookings b ON bi.booking_id = b.id WHERE bi.site_id = s.id AND CURDATE() BETWEEN b.start_date AND b.end_date LIMIT 1) as current_campaign,
-    (SELECT c.name FROM booking_items bi JOIN bookings b ON bi.booking_id = b.id JOIN partners c ON b.client_id = c.id WHERE bi.site_id = s.id AND CURDATE() BETWEEN b.start_date AND b.end_date LIMIT 1) as current_client,
-    (SELECT b.end_date FROM booking_items bi JOIN bookings b ON bi.booking_id = b.id WHERE bi.site_id = s.id AND CURDATE() BETWEEN b.start_date AND b.end_date LIMIT 1) as current_end_date
+    " . siteCurrentRentalSelect() . "
 FROM sites s 
 LEFT JOIN partners p ON s.vendor_id = p.id 
 WHERE s.vendor_id = ? 

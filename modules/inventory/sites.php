@@ -234,9 +234,7 @@ $llSelect = $llReady ? "(SELECT GROUP_CONCAT(CONCAT(l.id, '|', l.name, '|', a.en
 // Fetch Sites
 $stmt = $pdo->prepare("SELECT s.*, p.name as vendor_name, p.email as vendor_email, $llSelect
     (SELECT filename FROM site_images WHERE site_id = s.id ORDER BY id DESC LIMIT 1) as thumbnail_photo,
-    (SELECT b.campaign_name FROM booking_items bi JOIN bookings b ON bi.booking_id = b.id WHERE bi.site_id = s.id AND CURDATE() BETWEEN b.start_date AND b.end_date LIMIT 1) as current_campaign,
-    (SELECT c.name FROM booking_items bi JOIN bookings b ON bi.booking_id = b.id JOIN partners c ON b.client_id = c.id WHERE bi.site_id = s.id AND CURDATE() BETWEEN b.start_date AND b.end_date LIMIT 1) as current_client,
-    (SELECT b.end_date FROM booking_items bi JOIN bookings b ON bi.booking_id = b.id WHERE bi.site_id = s.id AND CURDATE() BETWEEN b.start_date AND b.end_date LIMIT 1) as current_end_date
+    " . siteCurrentRentalSelect() . "
 FROM sites s LEFT JOIN partners p ON s.vendor_id = p.id $where ORDER BY s.id DESC");
 $stmt->execute($params);
 $sites = $stmt->fetchAll();

@@ -1486,4 +1486,26 @@ function proposalItemPhotos($pdo, $siteId, $selected) {
     }
     return implode(',', $files);
 }
+
+/**
+ * Site occupancy follows the RENTAL only. SQL conditions on booking_items `bi` joined to bookings `b`.
+ * A line that has no rent but a client printing / mounting rate is a service job: it is billed, it does not occupy the site.
+ * (A line with no rate at all is still treated as rental: its rate may just not be entered yet.)
+ */
+const RENTAL_START = "COALESCE(bi.start_date, b.start_date)";
+const RENTAL_END = "COALESCE(bi.end_date, b.end_date)";
+const RENTAL_LINE_WHERE = "b.status <> 'cancelled' AND COALESCE(b.approval_status, '') <> 'rejected'
+    AND (COALESCE(bi.sale_rate, 0) > 0 OR COALESCE(bi.amount, 0) > 0
+         OR (COALESCE(bi.client_print_rate, 0) = 0 AND COALESCE(bi.client_mount_rate, 0) = 0))";
+const SITE_OCCUPIED_TODAY = RENTAL_LINE_WHERE . " AND CURDATE() BETWEEN " . RENTAL_START . " AND " . RENTAL_END;
+
+/** Subselects current_campaign, current_client, current_end_date for a query on sites `s`: the rental running today (the longest one). */
+function siteCurrentRentalSelect() {
+    $sub = fn($col) => "(SELECT $col FROM booking_items bi JOIN bookings b ON bi.booking_id = b.id JOIN partners c ON b.client_id = c.id
+        WHERE bi.site_id = s.id AND " . SITE_OCCUPIED_TODAY . " ORDER BY " . RENTAL_END . " DESC, bi.id DESC LIMIT 1)";
+    // campaign_name may be blank: pages test current_campaign to decide "Occupied"
+    return $sub("COALESCE(NULLIF(b.campaign_name, ''), b.booking_number)") . " as current_campaign,
+    " . $sub('c.name') . " as current_client,
+    " . $sub(RENTAL_END) . " as current_end_date";
+}
 ?>

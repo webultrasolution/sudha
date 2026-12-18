@@ -392,7 +392,7 @@ function getCityPerformance($pdo, $from, $to, $entityId = null) {
 
 // 7. Site occupancy heatmap matrix
 function getOccupancyMatrix($pdo, $from, $to, $view, $entityId = null) {
-    $cacheKey = "occupancy_" . ($entityId ?: 'all') . "_{$view}_{$from}_{$to}";
+    $cacheKey = "occupancy_rental_" . ($entityId ?: 'all') . "_{$view}_{$from}_{$to}";
     $cached = getCache($pdo, $cacheKey, $entityId);
     if ($cached !== null) return $cached;
 
@@ -403,12 +403,12 @@ function getOccupancyMatrix($pdo, $from, $to, $view, $entityId = null) {
             s.id as site_id,
             s.site_code,
             s.name as site_name,
-            b.start_date,
-            b.end_date
+            IF(b.id IS NULL, NULL, " . RENTAL_START . ") as start_date,
+            IF(b.id IS NULL, NULL, " . RENTAL_END . ") as end_date
         FROM sites s
         LEFT JOIN booking_items bi ON bi.site_id = s.id
-        LEFT JOIN bookings b ON bi.booking_id = b.id AND b.status != 'cancelled'
-          AND b.start_date <= ? AND b.end_date >= ?
+        LEFT JOIN bookings b ON bi.booking_id = b.id AND " . RENTAL_LINE_WHERE . "
+          AND " . RENTAL_START . " <= ? AND " . RENTAL_END . " >= ?
     ";
     $params = [$to, $from];
     if ($entityId) {
