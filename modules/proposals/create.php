@@ -389,10 +389,13 @@ $printingRates = $pdo->query("SELECT * FROM vendor_printing_rates")->fetchAll(PD
             <div style="display: flex; align-items: center; gap: 1rem;">
                 <span>Select Assets Based on Your Criteria</span>
             </div>
-            <div class="header-right" style="display: flex; gap: 1rem; align-items: center;">
+            <div class="header-right" style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap;">
                 <button onclick="openBucket()" id="bucket-toggle-btn" style="background: #ecfdf5; color: #059669; border: 1px solid #d1fae5; padding: 0.5rem 1rem; border-radius: 10px; font-weight: 800; font-size: 0.85rem; cursor: pointer; display: flex; align-items: center; gap: 0.6rem; transition: all 0.2s;">
                     <i class="fas fa-shopping-basket"></i>
                     Selected: <span id="selected-count" style="background: #059669; color: white; padding: 0.1rem 0.5rem; border-radius: 4px; font-size: 0.75rem;">0</span>
+                </button>
+                <button type="button" onclick="shareSelectedPhotos()" title="Copy or send the selected sites' photos on WhatsApp" style="background: #25D366; color: white; border: none; padding: 0.5rem 1rem; border-radius: 10px; font-weight: 800; font-size: 0.85rem; cursor: pointer; display: flex; align-items: center; gap: 0.5rem;">
+                    <i class="fab fa-whatsapp" style="font-size: 1.05rem;"></i> Share Photos
                 </button>
                 <a href="index.php" class="btn btn-secondary" style="border-radius: 10px; height: 38px; display: flex; align-items: center;"><i class="fas fa-times"></i></a>
             </div>
@@ -646,6 +649,7 @@ $printingRates = $pdo->query("SELECT * FROM vendor_printing_rates")->fetchAll(PD
 
 
 
+<script src="<?php echo BASE_URL; ?>assets/js/site_photo_share.js?v=<?php echo filemtime(__DIR__ . '/../../assets/js/site_photo_share.js'); ?>"></script>
 <script>
 let selectedSites = [];
 let currentPage = 1;
@@ -1218,6 +1222,20 @@ function updateBucketUI() {
 
     html += `</tbody></table>`;
     bucketList.innerHTML = html;
+}
+
+// WhatsApp: photos ticked for export of the selected sites, in selection order (assets/js/site_photo_share.js)
+function shareSelectedPhotos() {
+    const list = [];
+    selectedSites.forEach(s => {
+        const photos = (s.selected_images && s.selected_images.length ? s.selected_images : [s.thumbnail]).filter(Boolean);
+        (photos.length ? photos : ['']).forEach(p => list.push({
+            photoUrl: p ? imgBaseUrl + encodeURIComponent(p) : '',
+            code: s.siteCode, city: s.city, name: s.name, location: s.location,
+            width: s.width, height: s.height, rate: s.saleRate
+        }));
+    });
+    sitePhotoShare(list);
 }
 
 function updateSitePrice(id, val) {
